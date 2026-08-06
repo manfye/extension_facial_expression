@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Session History — Facial Expression Overlay</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        font: 14px system-ui, sans-serif;
+        color: #1a1a1a;
+        max-width: 720px;
+      }
+      h1 {
+        font-size: 18px;
+        margin: 0 0 16px;
+      }
+      .session {
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        margin-bottom: 12px;
+        overflow: hidden;
+      }
+      .session-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 10px 14px;
+        cursor: pointer;
+        background: #f7f7f7;
+      }
+      .session-header:hover {
+        background: #efefef;
+      }
+      .session-title {
+        font-weight: 600;
+      }
+      .session-meta {
+        color: #666;
+        font-size: 12px;
+      }
+      .events {
+        display: none;
+        padding: 8px 14px 14px;
+      }
+      .events.open {
+        display: block;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 4px 8px;
+        border-bottom: 1px solid #eee;
+      }
+      .empty {
+        color: #666;
+        padding: 40px 0;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Session history</h1>
+    <div id="sessions"></div>
+    <script type="module" src="./index.ts"></script>
+  </body>
+</html>

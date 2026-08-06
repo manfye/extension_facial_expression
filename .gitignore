@@ -1,0 +1,6 @@
+node_modules
+dist
+dist_chrome
+.vite
+*.local
+.DS_Store
