@@ -7,6 +7,7 @@ export const EXPRESSION_EMOJI: Record<string, string> = {
   neutral: "😐",
   sad: "😢",
   surprised: "😲",
+  uncertain: "❓",
 };
 
 export function emojiForExpression(label: string): string {

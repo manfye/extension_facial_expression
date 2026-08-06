@@ -1,6 +1,8 @@
 // Typed message contracts passed between background / offscreen / content / popup
 // via chrome.runtime.sendMessage. Every message carries a `type` discriminant.
 
+import type { SessionEvent } from "./session";
+
 export interface FaceExpression {
   /** Stable per-face id from FaceTracker, consistent across frames while the face stays tracked. */
   id: number;
@@ -19,10 +21,24 @@ export interface FaceExpression {
 export type ExtensionMessage =
   | { type: "toggle-detection" }
   | { type: "get-status" }
-  | { type: "start-capture"; tabId: number; streamId: string; sessionId: string }
+  | {
+      type: "start-capture";
+      tabId: number;
+      streamId: string;
+      sessionId: string;
+      confidenceThreshold: number;
+      batterySaver: boolean;
+    }
+  | { type: "capture-ready"; backend: "webgpu" | "wasm" }
   | { type: "stop-detection" }
-  | { type: "detection-status"; running: boolean; sessionStartedAt?: number }
-  | { type: "expression-results"; tabId: number; faces: FaceExpression[] };
+  | { type: "detection-status"; running: boolean; sessionStartedAt?: number; error?: string; backend?: "webgpu" | "wasm" }
+  | { type: "detection-error"; message: string; recoverable: boolean }
+  | { type: "expression-results"; tabId: number; faces: FaceExpression[] }
+  // Sent from the offscreen document to the background service worker — chrome.storage
+  // is inexplicably `undefined` when accessed directly from the offscreen document context
+  // (confirmed: "TypeError: Cannot read properties of undefined (reading 'local')"), so
+  // session-event writes are relayed through background instead of writing in place.
+  | { type: "session-events"; sessionId: string; events: SessionEvent[] };
 
 export function sendMessage(message: ExtensionMessage): Promise<unknown> {
   return chrome.runtime.sendMessage(message);

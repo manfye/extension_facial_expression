@@ -4,69 +4,341 @@
     <meta charset="utf-8" />
     <title>Session History — Facial Expression Overlay</title>
     <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fafafa;
+        --surface: #ffffff;
+        --surface-raised: #f5f5f8;
+        --border: #e5e5ea;
+        --text: #1a1a1e;
+        --text-muted: #6b6b76;
+        --text-faint: #9a9aa4;
+        --accent: #6d5ef8;
+        --accent-soft: rgba(109, 94, 248, 0.1);
+        --danger: #e5484d;
+        --danger-soft: rgba(229, 72, 77, 0.1);
+        --success: #2fb865;
+        --shadow: 0 1px 2px rgba(20, 20, 30, 0.04), 0 1px 12px rgba(20, 20, 30, 0.03);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #17171b;
+          --surface: #1f1f24;
+          --surface-raised: #26262d;
+          --border: #313138;
+          --text: #f2f2f5;
+          --text-muted: #a4a4ae;
+          --text-faint: #6f6f79;
+          --accent: #8a7bff;
+          --accent-soft: rgba(138, 123, 255, 0.14);
+          --danger: #ff6b6f;
+          --danger-soft: rgba(255, 107, 111, 0.14);
+          --success: #3ecf7e;
+          --shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 4px 20px rgba(0, 0, 0, 0.25);
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
       body {
         margin: 0;
-        padding: 24px;
-        font: 14px system-ui, sans-serif;
-        color: #1a1a1a;
-        max-width: 720px;
+        padding: 40px 24px 80px;
+        font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        color: var(--text);
+        background: var(--bg);
+      }
+      .page {
+        max-width: 760px;
+        margin: 0 auto;
+      }
+      header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        margin-bottom: 24px;
+        gap: 12px;
       }
       h1 {
-        font-size: 18px;
-        margin: 0 0 16px;
+        font-size: 20px;
+        letter-spacing: -0.01em;
+        margin: 0;
+      }
+      #session-count {
+        font-size: 13px;
+        color: var(--text-muted);
       }
       .session {
-        border: 1px solid #ddd;
-        border-radius: 6px;
-        margin-bottom: 12px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        margin-bottom: 14px;
         overflow: hidden;
+        box-shadow: var(--shadow);
       }
       .session-header {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: 10px 14px;
-        cursor: pointer;
-        background: #f7f7f7;
+        gap: 12px;
+        padding: 8px 10px 8px 16px;
       }
-      .session-header:hover {
-        background: #efefef;
+      .session-toggle {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1;
+        padding: 6px 0;
+        border: 0;
+        color: inherit;
+        background: transparent;
+        text-align: left;
+        font: inherit;
+        cursor: pointer;
+        border-radius: 6px;
+      }
+      .session-toggle:hover,
+      .session-toggle:focus-visible {
+        background: var(--surface-raised);
+      }
+      .session-main {
+        min-width: 0;
+        flex: 1;
+      }
+      .session-title-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
       }
       .session-title {
         font-weight: 600;
+        font-size: 14px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .live-badge {
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: var(--success);
+        background: rgba(47, 184, 101, 0.12);
+        border-radius: 20px;
+        padding: 2px 8px 2px 6px;
+      }
+      .live-badge::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--success);
+        animation: pulse 1.8s infinite;
+      }
+      @keyframes pulse {
+        0% {
+          box-shadow: 0 0 0 0 rgba(47, 184, 101, 0.5);
+        }
+        70% {
+          box-shadow: 0 0 0 5px rgba(47, 184, 101, 0);
+        }
+        100% {
+          box-shadow: 0 0 0 0 rgba(47, 184, 101, 0);
+        }
       }
       .session-meta {
-        color: #666;
+        color: var(--text-muted);
         font-size: 12px;
+        margin-top: 3px;
+      }
+      .session-summary {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+        flex-wrap: wrap;
+      }
+      .summary-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 11.5px;
+        padding: 2px 8px;
+        border-radius: 20px;
+        background: var(--surface-raised);
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+      }
+      .summary-chip .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+      .icon-btn {
+        border: none;
+        background: transparent;
+        color: var(--text-faint);
+        width: 44px;
+        height: 44px;
+        border-radius: 7px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        transition: background 0.15s ease, color 0.15s ease;
+      }
+      .icon-btn:hover {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+      .chevron {
+        color: var(--text-faint);
+        font-size: 11px;
+        transition: transform 0.15s ease;
+        width: 16px;
+        text-align: center;
+      }
+      .chevron.open {
+        transform: rotate(90deg);
       }
       .events {
         display: none;
-        padding: 8px 14px 14px;
+        border-top: 1px solid var(--border);
+        padding: 4px 16px 14px;
       }
       .events.open {
         display: block;
       }
-      table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 13px;
+      .chart-wrap {
+        margin-top: 10px;
+        background: var(--surface-raised);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 4px;
       }
-      th,
-      td {
-        text-align: left;
-        padding: 4px 8px;
-        border-bottom: 1px solid #eee;
+      .expression-chart {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .chart-gridline {
+        stroke: var(--border);
+        stroke-width: 1;
+      }
+      .chart-axis-label {
+        font-size: 9px;
+        fill: var(--text-faint);
+        text-anchor: end;
+        dominant-baseline: middle;
+        text-transform: capitalize;
+      }
+      .chart-line {
+        fill: none;
+        stroke-width: 1.5;
+        opacity: 0.6;
+      }
+      .chart-point {
+        stroke: var(--surface-raised);
+        stroke-width: 1;
+      }
+      .timeline {
+        list-style: none;
+        margin: 8px 0 0;
+        padding: 0;
+      }
+      .timeline li {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 0;
+        border-bottom: 1px solid var(--border);
+        font-size: 12.5px;
+      }
+      .timeline li:last-child {
+        border-bottom: none;
+      }
+      .timeline .emoji {
+        font-size: 16px;
+        width: 22px;
+        text-align: center;
+        flex-shrink: 0;
+      }
+      .timeline .t-label {
+        font-weight: 600;
+        text-transform: capitalize;
+        min-width: 70px;
+      }
+      .timeline .t-speaker {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        color: var(--text-muted);
+        min-width: 64px;
+      }
+      .timeline .t-speaker .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      .timeline .t-time {
+        color: var(--text-faint);
+        font-variant-numeric: tabular-nums;
+        min-width: 44px;
+      }
+      .timeline .t-confidence {
+        margin-left: auto;
+        color: var(--text-faint);
+        font-variant-numeric: tabular-nums;
       }
       .empty {
-        color: #666;
-        padding: 40px 0;
         text-align: center;
+        padding: 64px 20px;
+        color: var(--text-muted);
+        background: var(--surface);
+        border: 1px dashed var(--border);
+        border-radius: 12px;
+      }
+      .empty .empty-icon {
+        font-size: 32px;
+        margin-bottom: 10px;
+      }
+      .empty-sub {
+        font-size: 12px;
+        color: var(--text-faint);
+        margin-top: 4px;
+      }
+      @media (max-width: 520px) {
+        body { padding: 24px 12px 56px; }
+        header { align-items: flex-start; }
+        .timeline li { align-items: flex-start; flex-wrap: wrap; gap: 6px 10px; }
+        .timeline .t-label, .timeline .t-speaker, .timeline .t-time { min-width: 0; }
+        .timeline .t-confidence { margin-left: 32px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
       }
     </style>
   </head>
   <body>
-    <h1>Session history</h1>
-    <div id="sessions"></div>
+    <div class="page">
+      <header>
+        <h1>Session history</h1>
+        <span id="session-count"></span>
+      </header>
+      <div id="sessions"></div>
+    </div>
     <script type="module" src="./index.ts"></script>
   </body>
 </html>

@@ -11,15 +11,16 @@ one with its detected expression, in real time. All inference runs on-device —
 - **Expression classification**: [OpenCV Zoo's `facial_expression_recognition_mobilefacenet_2022july.onnx`](https://github.com/opencv/opencv_zoo/tree/main/models/facial_expression_recognition)
   run via `onnxruntime-web` (WASM backend). 7 classes: angry, disgust, fearful, happy, neutral, sad, surprised.
 - **Capture source**: `chrome.tabCapture` (the active tab), not the webcam and not full-screen `desktopCapture`.
-- **Overlay style**: user-selectable in the popup — text label + confidence (with a bounding box), or a
-  borderless emoji centered on the face (`src/lib/settings.ts`, synced via `chrome.storage.sync`).
+- **Overlay style**: user-selectable in the popup — text label + confidence (with a bounding box), or a small
+  borderless emoji badge floating just above the head (`src/lib/settings.ts`, synced via `chrome.storage.sync`).
 - **Dev mode**: popup checkbox that overlays MediaPipe `FaceDetector`'s raw keypoints (eyes, nose, mouth, ear
   tragions) regardless of overlay style, for visually verifying detector output independent of the stabilized
   box/classifier result.
 - **Session recording**: every Start/Stop cycle is a "session" (`src/lib/session.ts`) recorded to
   `chrome.storage.local` — tab title, start/end time, and a change-log of expression transitions per
-  `FaceTracker` id (used as an approximate "speaker id" — see the known-gaps note below). Browsable from a
-  standalone history page (`src/history/index.html`, opened via the popup's "View session history" link).
+  `FaceTracker` id (used as an approximate "speaker id" — see the known-gaps note below). Browsable and
+  deletable from a standalone history page (`src/history/index.html`, opened via the popup's "View session
+  history" link) with per-session expression-count summary chips and an expandable timeline.
 
 ## Commands
 
@@ -57,7 +58,9 @@ because a service worker has no DOM/canvas/WebGL access, so capture + ML inferen
   and stops detection via `chrome.tabs.onRemoved` if the captured tab is closed mid-session. Responds to
   `toggle-detection`/`get-status` messages from the popup (there is no `default_popup`-free `action.onClicked`
   handler — the popup owns the toggle UI, so `onClicked` never fires); `detection-status` responses carry
-  `sessionStartedAt` so the popup can render a live elapsed timer.
+  `sessionStartedAt` so the popup can render a live elapsed timer. Also handles `session-events` messages from
+  the offscreen document by calling `appendSessionEvents`, serialized through its own `eventWriteQueue` — see
+  the note on `src/lib/session.ts` below for why the write happens here and not in the offscreen document.
 
 - **`src/offscreen/index.ts`** (offscreen document, `reasons: ["USER_MEDIA"]`) — the actual capture + inference
   loop. Receives a `start-capture` message with the stream ID, opens it via
@@ -74,9 +77,15 @@ because a service worker has no DOM/canvas/WebGL access, so capture + ML inferen
   `run()` calls are separately serialized inside `expression-model.ts`, see below), runs the raw per-frame
   detections through `FaceTracker` for stabilization, and posts `expression-results` (normalized `[0,1]` box
   coordinates) back through `chrome.runtime.sendMessage`. Also compares each face's label against
-  `lastLoggedLabelBySpeaker` (reset per session) and batches any changes into one `appendSessionEvents` call
-  per tick via a serialized `eventWriteQueue` — logging first sighting and every subsequent change, not a raw
-  per-tick sample.
+  `lastLoggedLabelBySpeaker` (reset per session) and batches any changes into one `session-events` message per
+  tick — logging first sighting and every subsequent change, not a raw per-tick sample. This does **not** call
+  `appendSessionEvents` directly, despite `expression-model.ts`/other offscreen code otherwise having full
+  extension API access — `chrome.storage` was empirically found to be `undefined` when touched from inside the
+  offscreen document specifically (confirmed at runtime: `TypeError: Cannot read properties of undefined
+  (reading 'local')`, even with the "storage" permission granted and `chrome.storage` working fine from every
+  other context). The write is relayed to the background service worker instead, which does have working
+  `chrome.storage` access. If you ever need `chrome.storage` from the offscreen document again, verify it
+  actually exists there first — don't assume MV3 offscreen documents get full extension API parity.
 
 - **`src/content/index.ts`** (content script, injected into `<all_urls>`) — owns the on-page overlay only, no
   ML. Lazily creates a fixed, full-viewport, `pointer-events: none` canvas and redraws boxes/labels whenever
@@ -116,10 +125,14 @@ because a service worker has no DOM/canvas/WebGL access, so capture + ML inferen
   preprocessing per face still happens concurrently.
 
 - **`src/lib/session.ts`** — `chrome.storage.local` CRUD for session recording: `createSession`/`endSession`
-  manage the `sessions` summary list, `appendSessionEvents`/`getSessionEvents` manage a per-session event log
-  under key `sessionEvents:<id>`. `appendSessionEvents` takes an array and must be called with every same-tick
-  event batched into one call — it's a plain read-modify-write, so two concurrent calls on the same session
-  would lose an update (this is why `offscreen/index.ts` serializes calls through `eventWriteQueue`).
+  manage the `sessions` summary list, `deleteSession` removes both a summary and its event log,
+  `appendSessionEvents`/`getSessionEvents` manage a per-session event log under key `sessionEvents:<id>`.
+  `appendSessionEvents` takes an array and must be called with every same-tick event batched into one call —
+  it's a plain read-modify-write, so two concurrent calls on the same session would lose an update. This
+  module's functions only ever actually run from the background service worker in practice — the offscreen
+  document sends a `session-events` message instead of calling `appendSessionEvents` directly, because
+  `chrome.storage` was found to be `undefined` there at runtime (see the note on `src/offscreen/index.ts`
+  above) — background serializes those calls through its own `eventWriteQueue`.
 
 - **`src/lib/face-tracker.ts`** — `FaceTracker` stabilizes the raw per-frame output before it's sent to the
   content script: matches this frame's detections to last frame's tracks by IoU (`IOU_MATCH_THRESHOLD`,
@@ -127,10 +140,14 @@ because a service worker has no DOM/canvas/WebGL access, so capture + ML inferen
   same detection — a greedy heuristic, not a globally-optimal assignment), EMA-smooths the box position/size
   (`BOX_SMOOTHING = 0.3` — lower means *more* damping/smoothing here: it's the lerp weight given to the new
   detection each frame, so 0 would freeze the box entirely and 1 would be raw passthrough with full per-frame
-  jitter) so it doesn't jitter, and debounces the label with a majority vote over the last `LABEL_HISTORY = 9`
-  raw classifications (raised from 5 — the classifier's per-frame confidence is often low/noisy, see the known
-  crop-alignment gap below, so a short window still let the displayed label flicker) so it doesn't flip on a
-  single noisy frame. Unmatched tracks are kept
+  jitter) so it doesn't jitter, and debounces the label two ways: a majority vote over the last
+  `LABEL_HISTORY = 9` raw classifications (raised from 5 — the classifier's per-frame confidence is often
+  low/noisy, see the known crop-alignment gap below, so a short window still let the majority flicker), and
+  separately a `LABEL_HOLD_MS = 1200` minimum on-screen hold — `track.displayedLabel` only follows the fresh
+  majority if it disagrees *and* at least `LABEL_HOLD_MS` has passed since the last actual change. The hold is
+  the harder guarantee: the majority vote alone couldn't bound how often the label *visually* changes when the
+  classifier is persistently noisy (majority can flip every tick even over a 9-frame window), so this puts a
+  hard floor under it independent of how noisy the underlying signal is. Unmatched tracks are kept
   (not emitted) for `MAX_FRAMES_UNSEEN` frames so a brief missed detection doesn't reset the label history.
   Each track keeps a stable numeric `id` for as long as it stays matched — this is what the content script's
   per-face coloring keys off. It has no notion of face *identity* beyond spatial continuity — if two faces
@@ -147,6 +164,10 @@ because a service worker has no DOM/canvas/WebGL access, so capture + ML inferen
   (boolean) are the cross-context user settings so far, same `chrome.storage.sync` read/write/subscribe
   pattern for each. `emojiForExpression` in `emoji.ts` must stay in sync with the label set in
   `expression-model.ts`'s `LABELS`.
+
+- **`src/lib/color.ts`** — `colorForId(id)` is the single golden-angle HSL color hash, shared by the content
+  script overlay (`colorForId(face.id)`) and the history page (`colorForId(event.speakerId)`) so the same
+  `FaceTracker`/speaker id renders as the same color in both places.
 
 ### Known scaffolding gaps / follow-ups
 

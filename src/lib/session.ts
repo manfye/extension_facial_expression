@@ -27,7 +27,7 @@ const eventsKey = (sessionId: string): string => `sessionEvents:${sessionId}`;
 
 export async function createSession(tabTitle: string): Promise<SessionSummary> {
   const session: SessionSummary = {
-    id: `session-${Date.now()}`,
+    id: `session-${Date.now()}-${crypto.randomUUID()}`,
     startedAt: Date.now(),
     endedAt: null,
     tabTitle,
@@ -36,6 +36,23 @@ export async function createSession(tabTitle: string): Promise<SessionSummary> {
   const existing = (sessions as SessionSummary[] | undefined) ?? [];
   await chrome.storage.local.set({ [SESSIONS_KEY]: [session, ...existing] });
   return session;
+}
+
+export async function pruneSessions(retentionDays: number): Promise<void> {
+  if (retentionDays <= 0) return;
+  const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+  const { [SESSIONS_KEY]: sessions } = await chrome.storage.local.get(SESSIONS_KEY);
+  const existing = (sessions as SessionSummary[] | undefined) ?? [];
+  const expired = existing.filter((session) => session.endedAt !== null && session.endedAt < cutoff);
+  if (expired.length === 0) return;
+  await chrome.storage.local.set({ [SESSIONS_KEY]: existing.filter((session) => !expired.includes(session)) });
+  await chrome.storage.local.remove(expired.map((session) => eventsKey(session.id)));
+}
+
+export async function deleteAllSessions(): Promise<void> {
+  const { [SESSIONS_KEY]: sessions } = await chrome.storage.local.get(SESSIONS_KEY);
+  const existing = (sessions as SessionSummary[] | undefined) ?? [];
+  await chrome.storage.local.remove([SESSIONS_KEY, ...existing.map((session) => eventsKey(session.id))]);
 }
 
 export async function endSession(sessionId: string): Promise<void> {
@@ -48,6 +65,13 @@ export async function endSession(sessionId: string): Promise<void> {
 export async function listSessions(): Promise<SessionSummary[]> {
   const { [SESSIONS_KEY]: sessions } = await chrome.storage.local.get(SESSIONS_KEY);
   return (sessions as SessionSummary[] | undefined) ?? [];
+}
+
+export async function deleteSession(sessionId: string): Promise<void> {
+  const { [SESSIONS_KEY]: sessions } = await chrome.storage.local.get(SESSIONS_KEY);
+  const existing = (sessions as SessionSummary[] | undefined) ?? [];
+  await chrome.storage.local.set({ [SESSIONS_KEY]: existing.filter((s) => s.id !== sessionId) });
+  await chrome.storage.local.remove(eventsKey(sessionId));
 }
 
 export async function getSessionEvents(sessionId: string): Promise<SessionEvent[]> {
