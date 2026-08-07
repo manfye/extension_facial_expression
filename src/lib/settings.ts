@@ -38,8 +38,8 @@ export function onOverlayStyleChange(onChange: (style: OverlayStyle) => void): v
   });
 }
 
-// Dev mode: draws MediaPipe FaceDetector's raw keypoints (eyes, nose, mouth, ear
-// tragions) on top of the overlay, for visually verifying what the detector sees.
+// Dev mode: draws YuNet's raw 5-point keypoints (eyes, nose, mouth corners) on top
+// of the overlay, for visually verifying what the detector sees.
 const DEV_MODE_KEY = "devMode";
 
 export async function getDevMode(): Promise<boolean> {

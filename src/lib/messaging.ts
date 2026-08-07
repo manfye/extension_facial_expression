@@ -11,7 +11,7 @@ export interface FaceExpression {
   label: string;
   confidence: number;
   /**
-   * Raw MediaPipe FaceDetector keypoints (eyes, nose, mouth, ear tragions), normalized [0,1].
+   * Raw YuNet keypoints (right eye, left eye, nose, mouth corners), normalized [0,1].
    * Not smoothed by FaceTracker — dev-mode visualization should show exactly what the detector
    * output this frame, not the stabilized box.
    */

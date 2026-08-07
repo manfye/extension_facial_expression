@@ -1,20 +1,24 @@
-# Model files (not checked in)
+# Model files
 
-Two files load at runtime via `chrome.runtime.getURL("models/...")` and are not committed to the repo —
-download both once and place them here:
+Two files load at runtime via `chrome.runtime.getURL("models/...")` and are downloaded from their
+upstream model repositories:
 
 ```sh
 curl -L -o public/models/facial_expression_recognition_mobilefacenet_2022july.onnx \
   https://github.com/opencv/opencv_zoo/raw/main/models/facial_expression_recognition/facial_expression_recognition_mobilefacenet_2022july.onnx
 
-curl -L -o public/models/blaze_face_short_range.tflite \
-  https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite
+curl -L -o public/models/face_detection_yunet_2023mar.onnx \
+  https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
 ```
 
 - **`facial_expression_recognition_mobilefacenet_2022july.onnx`** — expression classifier, loaded by
   `src/lib/expression-model.ts`. Source: [opencv/opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/facial_expression_recognition)
   (7 classes: angry, disgust, fearful, happy, neutral, sad, surprised — see `expression-model.ts` for the exact
   preprocessing it expects).
-- **`blaze_face_short_range.tflite`** — MediaPipe face detector, loaded by `src/offscreen/index.ts`. Has no npm
-  distribution (unlike the WASM runtime itself, which comes from the `@mediapipe/tasks-vision` package and is
-  copied in by `vite.config.ts`), so it's downloaded separately.
+- **`face_detection_yunet_2023mar.onnx`** — face detector, loaded by `src/lib/face-detector-model.ts`.
+  Source: [opencv/opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet).
+  Outputs a bounding box plus 5-point landmarks (eyes, nose, mouth corners) per face. Replaced an earlier
+  MediaPipe BlazeFace/FaceLandmarker pipeline, which struggled to detect faces reliably; see
+  `face-detector-model.ts` for why every frame must be letterboxed to exactly 640x640 before inference —
+  the exported graph does not accept other input shapes through ONNX Runtime, even though OpenCV's own
+  `cv.FaceDetectorYN` wrapper can feed it arbitrary resolutions.

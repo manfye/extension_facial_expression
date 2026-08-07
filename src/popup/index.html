@@ -2,7 +2,7 @@
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>Facial Expression Overlay</title>
+    <title>Countenance</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -54,11 +54,8 @@
         width: 22px;
         height: 22px;
         border-radius: 6px;
-        background: linear-gradient(135deg, var(--accent), #b892ff);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 13px;
+        display: block;
+        object-fit: cover;
         flex-shrink: 0;
       }
       .brand-name {
@@ -233,8 +230,8 @@
   </head>
   <body>
     <div class="brand">
-      <div class="brand-icon">🙂</div>
-      <div class="brand-name">Expression Overlay</div>
+      <img class="brand-icon" src="/icons/icon128.png" alt="" />
+      <div class="brand-name">Countenance</div>
     </div>
 
     <div class="status-card">

@@ -11,6 +11,13 @@ const REFERENCE_POINTS = [
   { x: 73.5318, y: 51.5014 }, // right eye
   { x: 56.0252, y: 71.7366 }, // nose
 ] as const;
+const REFERENCE_FIVE_POINTS = [
+  { x: 38.2946, y: 51.6963 }, // left eye
+  { x: 73.5318, y: 51.5014 }, // right eye
+  { x: 56.0252, y: 71.7366 }, // nose
+  { x: 41.5493, y: 92.3655 }, // left mouth corner
+  { x: 70.7299, y: 92.2041 }, // right mouth corner
+] as const;
 const MODEL_URL = chrome.runtime.getURL("models/facial_expression_recognition_mobilefacenet_2022july.onnx");
 const WASM_PATH = chrome.runtime.getURL("ort-wasm/");
 
@@ -29,6 +36,14 @@ async function createSession(): Promise<ort.InferenceSession> {
     try {
       const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" });
       if (adapter) {
+        // Note: NOT enableGraphCapture — it requires every input/output to be a
+        // pre-registered GPU buffer via IO binding. classifyExpression below feeds
+        // plain JS-backed ort.Tensor inputs instead, which graph capture doesn't
+        // accept; the failure doesn't surface at session-create time (this call
+        // succeeds either way) but on every session.run() after, as "External
+        // buffer must be provided for input/output index 0 when enableGraphCapture
+        // is true" — which looked like (and was handled as) a fatal per-tick error,
+        // silently killing detection on the very first inference of every session.
         const session = await ort.InferenceSession.create(MODEL_URL, {
           executionProviders: ["webgpu", "wasm"],
         });
@@ -96,14 +111,18 @@ export async function classifyExpression(
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, INPUT_SIZE, INPUT_SIZE);
   const eyePoints = keypoints.slice(0, 2).sort((a, b) => a.x - b.x);
-  const alignmentPoints = [...eyePoints, keypoints[2]].filter(
+  const alignmentPoints = [...eyePoints, keypoints[2], keypoints[3], keypoints[4]].filter(
     (point): point is { x: number; y: number } => point !== undefined,
   );
   const sourcePoints = alignmentPoints.map((point) => ({
     x: point.x * ("videoWidth" in frame ? frame.videoWidth : frame.width),
     y: point.y * ("videoHeight" in frame ? frame.videoHeight : frame.height),
   }));
-  const transform = sourcePoints.length === 3 ? affineTransform(sourcePoints, REFERENCE_POINTS) : null;
+  const transform = sourcePoints.length >= 5
+    ? affineLeastSquares(sourcePoints.slice(0, 5), REFERENCE_FIVE_POINTS)
+    : sourcePoints.length === 3
+      ? affineTransform(sourcePoints, REFERENCE_POINTS)
+      : null;
   if (transform) {
     ctx.setTransform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
     ctx.drawImage(frame, 0, 0);
@@ -131,7 +150,9 @@ export async function classifyExpression(
   const outputs = await runSession(session, { [inputName]: tensor });
   const outputName = session.outputNames[0];
   if (!outputName) throw new Error("Model has no declared output");
-  const logits = outputs[outputName]?.data as Float32Array;
+  const output = outputs[outputName];
+  if (!output) throw new Error("Model returned no output tensor");
+  const logits = (await output.getData()) as Float32Array;
 
   const probs = softmax(logits);
   let bestIdx = 0;
@@ -159,6 +180,57 @@ function affineTransform(
   const [a, c, e] = solve(t0.x, t1.x, t2.x);
   const [b, d, f] = solve(t0.y, t1.y, t2.y);
   return { a, b, c, d, e, f };
+}
+
+// Fit an affine map to all five landmarks using least squares. Unlike a
+// three-point solve, this averages small landmark errors and keeps the mouth
+// in the expected location when the head is rotated or the eyes are noisy.
+function affineLeastSquares(
+  source: readonly { x: number; y: number }[],
+  target: readonly { x: number; y: number }[],
+): { a: number; b: number; c: number; d: number; e: number; f: number } | null {
+  if (source.length !== target.length || source.length < 3) return null;
+  const sums = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const bx = [0, 0, 0];
+  const by = [0, 0, 0];
+  for (let i = 0; i < source.length; i++) {
+    const s = source[i];
+    const t = target[i];
+    if (!s || !t) return null;
+    const row = [s.x, s.y, 1];
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) sums[r * 3 + c] = (sums[r * 3 + c] ?? 0) + row[r]! * row[c]!;
+      bx[r] = (bx[r] ?? 0) + row[r]! * t.x;
+      by[r] = (by[r] ?? 0) + row[r]! * t.y;
+    }
+  }
+  const solve = (rhs: number[]): [number, number, number] | null => {
+    const m = [
+      [sums[0]!, sums[1]!, sums[2]!, rhs[0]!],
+      [sums[3]!, sums[4]!, sums[5]!, rhs[1]!],
+      [sums[6]!, sums[7]!, sums[8]!, rhs[2]!],
+    ];
+    for (let col = 0; col < 3; col++) {
+      let pivot = col;
+      for (let row = col + 1; row < 3; row++) if (Math.abs(m[row]![col]!) > Math.abs(m[pivot]![col]!)) pivot = row;
+      if (Math.abs(m[pivot]![col]!) < 1e-6) return null;
+      [m[col], m[pivot]] = [m[pivot]!, m[col]!];
+      const scale = m[col]![col]!;
+      const pivotRow = m[col]!;
+      for (let j = col; j < 4; j++) pivotRow[j] = pivotRow[j]! / scale;
+      for (let row = 0; row < 3; row++) {
+        if (row === col) continue;
+        const factor = m[row]![col]!;
+        const currentRow = m[row]!;
+        for (let j = col; j < 4; j++) currentRow[j] = currentRow[j]! - factor * pivotRow[j]!;
+      }
+    }
+    return [m[0]![3]!, m[1]![3]!, m[2]![3]!];
+  };
+  const x = solve(bx);
+  const y = solve(by);
+  if (!x || !y) return null;
+  return { a: x[0], c: x[1], e: x[2], b: y[0], d: y[1], f: y[2] };
 }
 
 function softmax(logits: Float32Array): Float32Array {

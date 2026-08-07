@@ -38,6 +38,7 @@ export interface TrackedFace {
 
 interface Track {
   id: number;
+  consecutiveSeen: number;
   box: Box; // EMA-smoothed
   labelHistory: string[]; // most recent first, capped at LABEL_HISTORY
   framesSinceSeen: number;
@@ -80,6 +81,7 @@ const REACQUIRE_MAX_CENTER_DISTANCE = 0.25; // normalized [0,1] frame units
 // majority every tick. This puts a hard floor under how often the *displayed* label
 // can change, independent of how noisy the underlying per-frame classification is.
 const LABEL_HOLD_MS = 1200;
+const MIN_STABLE_FRAMES = 2;
 
 function center(box: Box): Point {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -172,6 +174,7 @@ export class FaceTracker {
 
       nextTracks.push({
         id: track.id,
+        consecutiveSeen: track.consecutiveSeen + 1,
         box: {
           x: lerp(track.box.x, detection.box.x, BOX_SMOOTHING),
           y: lerp(track.box.y, detection.box.y, BOX_SMOOTHING),
@@ -211,6 +214,7 @@ export class FaceTracker {
 
       nextTracks.push({
         id: reacquired?.track.id ?? this.nextId++,
+        consecutiveSeen: 1,
         box: detection.box,
         labelHistory: [detection.label],
         framesSinceSeen: 0,
@@ -226,7 +230,7 @@ export class FaceTracker {
     // Emit every surviving track, not just ones matched this exact frame — FaceDetector
     // occasionally misses a real face for a single frame, and without this a track would
     // flicker off and back on every time that happens instead of holding its last position.
-    return this.tracks.map((track) => ({
+    return this.tracks.filter((track) => track.consecutiveSeen >= MIN_STABLE_FRAMES).map((track) => ({
       id: track.id,
       box: track.box,
       label: track.displayedLabel,
