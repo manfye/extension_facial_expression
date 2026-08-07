@@ -60,7 +60,12 @@ function updateAnimState(faces: FaceExpression[]): boolean {
 }
 
 /** 1 right when a face's label changes, decaying to 0 over PULSE_DURATION_MS. */
+function prefersReducedMotion(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 function pulseFor(faceId: number): number {
+  if (prefersReducedMotion()) return 0;
   const state = faceAnimState.get(faceId);
   if (!state) return 0;
   const elapsed = performance.now() - state.changedAt;
@@ -115,14 +120,17 @@ function getOverlayCanvas(): HTMLCanvasElement {
 
 function drawLabelStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rect: DOMRect, pulse: number): void {
   const color = colorForId(face.id);
+  // High-contrast double stroke for colorblind / low-vision
+  ctx.save();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "rgba(0,0,0,0.55)";
+  ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
+  ctx.restore();
   ctx.lineWidth = 2;
   ctx.strokeStyle = color;
   ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
 
   if (pulse > 0) {
-    // Expanding, fading ring — a "ping" the instant the label changes — drawn outside
-    // the box so it never obscures the face itself. Eased so it expands fast then
-    // decelerates, rather than growing at a constant linear rate.
     const expand = easeOutCubic(1 - pulse) * 10;
     ctx.save();
     ctx.globalAlpha = pulse * 0.7;
@@ -135,19 +143,40 @@ function drawLabelStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rec
   ctx.textBaseline = "bottom";
   const text = `${face.label} (${Math.round(face.confidence * 100)}%)`;
   const metrics = ctx.measureText(text);
-  const labelX = Math.max(0, Math.min(rect.x, window.innerWidth - metrics.width - 8));
-  const labelY = rect.y < 18 ? rect.y + 18 : rect.y;
+  const pad = 4;
+  const labelW = metrics.width + 8;
+  const labelH = 18;
+  // Clamp X inside viewport with padding
+  const labelX = Math.max(pad, Math.min(rect.x, window.innerWidth - labelW - pad));
+  // Y: prefer above box, but if box near top push below; if near bottom toolbar (80px), pull above box
+  let labelY: number;
+  if (rect.y < labelH + pad * 2) {
+    labelY = rect.y + rect.height + labelH;
+    // If below would overflow bottom toolbar, keep above instead
+    if (labelY > window.innerHeight - 70) labelY = Math.max(labelH + pad, rect.y);
+    // Clamp to viewport
+    labelY = Math.min(labelY, window.innerHeight - pad);
+  } else {
+    labelY = rect.y;
+    // If label would be hidden under bottom toolbar, shift above box edge
+    if (labelY > window.innerHeight - 70 - labelH) labelY = rect.y;
+    labelY = Math.max(labelH + pad, Math.min(labelY, window.innerHeight - pad));
+  }
   ctx.fillStyle = color;
-  ctx.fillRect(labelX, labelY - 18, metrics.width + 8, 18);
+  ctx.fillRect(labelX, labelY - labelH, labelW, labelH);
   ctx.fillStyle = "#0b0b0b";
-  ctx.fillText(text, labelX + 4, labelY);
+  ctx.fillText(text, labelX + 4, labelY - 2);
 }
 
 function drawEmojiStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rect: DOMRect, pulse: number): void {
-  // Small badge floating just above the head, not a giant icon covering the face.
   const fontSize = Math.min(40, Math.max(16, rect.width * 0.35));
-  const centerX = rect.x + rect.width / 2;
-  const centerY = Math.max(fontSize * 0.5, rect.y - fontSize * 0.5);
+  let centerX = rect.x + rect.width / 2;
+  let centerY = rect.y - fontSize * 0.6;
+  // If head near top, place below the box instead of clipping off-screen
+  if (centerY < fontSize) centerY = rect.y + rect.height + fontSize * 0.7;
+  // Clamp to viewport with padding, avoid bottom toolbar (80px)
+  centerX = Math.max(fontSize * 0.6, Math.min(centerX, window.innerWidth - fontSize * 0.6));
+  centerY = Math.max(fontSize * 0.6, Math.min(centerY, window.innerHeight - 70 - fontSize * 0.6));
   // Bounces in with a slight overshoot right when the expression changes, settles to
   // its resting scale (1) once the pulse decays — makes a label swap feel alive
   // instead of the emoji just silently flipping to a different glyph.
@@ -163,14 +192,49 @@ function drawEmojiStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rec
   ctx.restore();
 }
 
+function getVideoContentRect(): DOMRect | null {
+  const videos = Array.from(document.querySelectorAll("video")) as HTMLVideoElement[];
+  if (videos.length === 0) return null;
+  let best: HTMLVideoElement | null = null;
+  let bestArea = 0;
+  for (const v of videos) {
+    const rect = v.getBoundingClientRect();
+    const area = rect.width * rect.height;
+    const visible = rect.width > 80 && rect.height > 80 && v.readyState >= 2 && rect.top < window.innerHeight && rect.bottom > 0;
+    if (visible && area > bestArea) {
+      bestArea = area;
+      best = v;
+    }
+  }
+  if (!best) return null;
+  const rect = best.getBoundingClientRect();
+  const vw = best.videoWidth;
+  const vh = best.videoHeight;
+  if (!vw || !vh) return rect;
+  const videoRatio = vw / vh;
+  const rectRatio = rect.width / rect.height;
+  let contentWidth: number, contentHeight: number, contentLeft: number, contentTop: number;
+  if (videoRatio > rectRatio) {
+    contentWidth = rect.width;
+    contentHeight = rect.width / videoRatio;
+    contentLeft = rect.left;
+    contentTop = rect.top + (rect.height - contentHeight) / 2;
+  } else {
+    contentWidth = rect.height * videoRatio;
+    contentHeight = rect.height;
+    contentLeft = rect.left + (rect.width - contentWidth) / 2;
+    contentTop = rect.top;
+  }
+  return new DOMRect(contentLeft, contentTop, contentWidth, contentHeight);
+}
+
 // Dev-mode visualization of YuNet's raw 5-point output (eyes, nose, mouth corners) —
-// lets you visually confirm what the detector is actually tracking, independent of the
-// smoothed box or classifier result.
-function drawKeypoints(ctx: CanvasRenderingContext2D, face: FaceExpression): void {
+function drawKeypoints(ctx: CanvasRenderingContext2D, face: FaceExpression, videoRect: DOMRect | null): void {
   ctx.fillStyle = colorForId(face.id);
+  const base = videoRect ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
   for (const point of face.keypoints) {
     ctx.beginPath();
-    ctx.arc(point.x * window.innerWidth, point.y * window.innerHeight, 3, 0, Math.PI * 2);
+    ctx.arc(base.x + point.x * base.width, base.y + point.y * base.height, 3, 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -187,12 +251,15 @@ function drawFaces(faces: FaceExpression[]): void {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
+  const videoRect = getVideoContentRect();
+  const base = videoRect ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+
   for (const face of faces) {
     const rect = new DOMRect(
-      face.box.x * window.innerWidth,
-      face.box.y * window.innerHeight,
-      face.box.width * window.innerWidth,
-      face.box.height * window.innerHeight,
+      base.x + face.box.x * base.width,
+      base.y + face.box.y * base.height,
+      face.box.width * base.width,
+      face.box.height * base.height,
     );
     const pulse = pulseFor(face.id);
 
@@ -202,7 +269,7 @@ function drawFaces(faces: FaceExpression[]): void {
       drawLabelStyle(ctx, face, rect, pulse);
     }
 
-    if (devMode) drawKeypoints(ctx, face);
+    if (devMode) drawKeypoints(ctx, face, videoRect);
   }
 
   // Detection ticks land every ~200ms, too coarse for a smooth ~550ms pulse — so while

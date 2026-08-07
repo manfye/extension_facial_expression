@@ -10,6 +10,12 @@ const CLASSIFICATION_REFRESH_MS = 500;
 const CLASSIFICATION_MATCH_IOU = 0.78;
 const CLASSIFICATION_KEYPOINT_DRIFT = 0.045;
 const CLASSIFICATION_CACHE_TTL_MS = 2500;
+// Calibration: first seconds after start, collect confidence samples to adapt
+// threshold to lighting/person. Target median 0.60 for neutral in good conditions.
+const CALIBRATION_WINDOW_MS = 4000;
+const CALIBRATION_TARGET_MEDIAN = 0.6;
+const CALIBRATION_MAX_OFFSET = 0.15;
+const CALIBRATION_MIN_SAMPLES = 8;
 
 const video = document.getElementById("source") as HTMLVideoElement;
 let stream: MediaStream | null = null;
@@ -18,7 +24,26 @@ let currentTabId: number | null = null;
 let currentSessionId: string | null = null;
 let confidenceThreshold = 0.45;
 let detectionIntervalMs = DETECT_INTERVAL_MS;
+let batterySaverEnabled = false;
 let tracker = new FaceTracker();
+// Calibration state — reset per capture session
+let calibrationStart = 0;
+let calibrationSamples: number[] = [];
+let calibrationOffset = 0;
+let calibrationDone = false;
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2 : (sorted[mid] ?? 0);
+}
+
+function getAdaptiveInterval(faceCount: number): number {
+  if (faceCount === 0) return batterySaverEnabled ? 700 : 350;
+  if (faceCount === 1) return batterySaverEnabled ? 500 : 150;
+  return batterySaverEnabled ? 500 : 200;
+}
 interface ClassificationCacheEntry {
   box: { x: number; y: number; width: number; height: number };
   keypoints: { x: number; y: number }[];
@@ -33,14 +58,17 @@ let classificationCache: ClassificationCacheEntry[] = [];
 // writing to storage every tick — reset whenever a new session starts.
 let lastLoggedLabelBySpeaker = new Map<number, string>();
 
-async function startCapture(tabId: number, streamId: string, sessionId: string, threshold: number, batterySaver: boolean): Promise<void> {
+async function startCapture(tabId: number, streamId: string, sessionId: string, threshold: number, batterySaver: boolean, captureSource: "tab" | "desktop" = "tab"): Promise<void> {
   stopCapture();
 
+  const mandatory = captureSource === "desktop"
+    ? { chromeMediaSource: "desktop", chromeMediaSourceId: streamId }
+    : { chromeMediaSource: "tab", chromeMediaSourceId: streamId };
   stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: {
-      // @ts-expect-error chrome-specific constraint for tabCapture streams
-      mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: streamId },
+      // @ts-expect-error chrome-specific constraint for tabCapture/desktopCapture streams
+      mandatory,
     },
   });
   video.srcObject = stream;
@@ -49,10 +77,15 @@ async function startCapture(tabId: number, streamId: string, sessionId: string, 
   currentTabId = tabId;
   currentSessionId = sessionId;
   confidenceThreshold = threshold;
+  batterySaverEnabled = batterySaver;
   detectionIntervalMs = batterySaver ? BATTERY_SAVER_INTERVAL_MS : DETECT_INTERVAL_MS;
   tracker = new FaceTracker();
   classificationCache = [];
   lastLoggedLabelBySpeaker = new Map();
+  calibrationStart = Date.now();
+  calibrationSamples = [];
+  calibrationOffset = 0;
+  calibrationDone = false;
   await warmupFaceDetector();
   await warmupExpressionModel();
   runDetectionLoop();
@@ -68,6 +101,9 @@ function stopCapture(): void {
   currentTabId = null;
   currentSessionId = null;
   classificationCache = [];
+  calibrationSamples = [];
+  calibrationOffset = 0;
+  calibrationDone = false;
 }
 
 function boxIoU(a: ClassificationCacheEntry["box"], b: ClassificationCacheEntry["box"]): number {
@@ -139,7 +175,15 @@ function runDetectionLoop(): void {
             // so one dark/blurred frame does not immediately turn a stable result
             // into `uncertain` (or vice versa).
             const smoothedConfidence = cached ? cached.confidence * 0.6 + confidence * 0.4 : confidence;
-            const displayLabel = smoothedConfidence < confidenceThreshold ? "uncertain" : label;
+            // Calibration-aware threshold: adapt to per-person/lighting baseline collected
+            // in the first CALIBRATION_WINDOW_MS. Undefined until calibrationDone.
+            const effectiveThreshold = Math.min(0.9, Math.max(0.2, confidenceThreshold + calibrationOffset));
+            const displayLabel = smoothedConfidence < effectiveThreshold ? "uncertain" : label;
+            // Collect calibration samples for the first window — use smoothed confidence
+            // regardless of uncertain vs certain to learn the true baseline.
+            if (!calibrationDone && Date.now() - calibrationStart < CALIBRATION_WINDOW_MS && smoothedConfidence >= 0.25) {
+              calibrationSamples.push(smoothedConfidence);
+            }
             const nextEntry = {
               box: currentBox,
               keypoints: detection.keypoints,
@@ -160,14 +204,27 @@ function runDetectionLoop(): void {
         )
       ).filter((detection): detection is RawDetection => detection !== null);
 
+      // Finalize per-session calibration once window elapses or enough samples collected
+      if (!calibrationDone && (Date.now() - calibrationStart >= CALIBRATION_WINDOW_MS || calibrationSamples.length >= 20)) {
+        if (calibrationSamples.length >= CALIBRATION_MIN_SAMPLES) {
+          const med = median(calibrationSamples);
+          const rawOffset = CALIBRATION_TARGET_MEDIAN - med;
+          calibrationOffset = Math.max(-CALIBRATION_MAX_OFFSET, Math.min(CALIBRATION_MAX_OFFSET, rawOffset));
+        }
+        calibrationDone = true;
+      }
+
       // Smooths box jitter and debounces label flicker across frames — see face-tracker.ts.
       const faces: FaceExpression[] = tracker.update(raw);
+      // Adaptive interval: idle -> slow, 1 face -> fast, multi -> medium
+      detectionIntervalMs = getAdaptiveInterval(faces.length);
 
       if (currentSessionId !== null) {
         const sessionId = currentSessionId;
         const changedEvents: SessionEvent[] = [];
         const timestamp = Date.now();
         for (const face of faces) {
+          if (face.label === "uncertain") continue;
           if (lastLoggedLabelBySpeaker.get(face.id) === face.label) continue;
           lastLoggedLabelBySpeaker.set(face.id, face.label);
           changedEvents.push({ timestamp, speakerId: face.id, label: face.label, confidence: face.confidence });
@@ -200,7 +257,7 @@ function runDetectionLoop(): void {
 
 chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendResponse) => {
   if (message.type === "start-capture") {
-    void startCapture(message.tabId, message.streamId, message.sessionId, message.confidenceThreshold, message.batterySaver)
+    void startCapture(message.tabId, message.streamId, message.sessionId, message.confidenceThreshold, message.batterySaver, message.captureSource ?? "tab")
       .then(() => sendResponse({ type: "capture-ready", backend: getInferenceBackend() } satisfies ExtensionMessage))
       .catch((error) => {
         console.error("[capture] failed to initialize", error);

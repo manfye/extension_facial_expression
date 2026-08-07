@@ -4,6 +4,42 @@ import { deleteSession, getSessionEvents, listSessions, type SessionEvent, type 
 
 const container = document.getElementById("sessions") as HTMLDivElement;
 const countEl = document.getElementById("session-count") as HTMLSpanElement;
+const exportJsonBtn = document.getElementById("export-json") as HTMLButtonElement;
+const exportCsvBtn = document.getElementById("export-csv") as HTMLButtonElement;
+
+function downloadText(filename: string, text: string, mime: string): void {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function csvEscape(value: string): string {
+  if (value.includes('"') || value.includes(",") || value.includes("\n")) return `"${value.replace(/"/g, '""')}"`;
+  return value;
+}
+
+function sessionEventsToCsv(session: SessionSummary, events: SessionEvent[]): string {
+  const header = ["sessionId", "tabTitle", "sessionStartedAt", "sessionEndedAt", "eventTimestamp", "offsetSeconds", "speakerId", "label", "confidence"].join(",");
+  const rows = events.map((e) => {
+    const offset = Math.round((e.timestamp - session.startedAt) / 1000);
+    return [
+      csvEscape(session.id),
+      csvEscape(session.tabTitle),
+      String(session.startedAt),
+      String(session.endedAt ?? ""),
+      String(e.timestamp),
+      String(offset),
+      String(e.speakerId),
+      csvEscape(e.label),
+      String(e.confidence),
+    ].join(",");
+  });
+  return [header, ...rows].join("\n");
+}
 
 function formatDuration(startedAt: number, endedAt: number | null): string {
   const ms = (endedAt ?? Date.now()) - startedAt;
@@ -229,6 +265,19 @@ function renderSession(session: SessionSummary, onDeleted: () => void): HTMLElem
 
   const actions = document.createElement("div");
   actions.className = "header-actions";
+  const exportBtn = document.createElement("button");
+  exportBtn.className = "icon-btn";
+  exportBtn.title = "Export session CSV";
+  exportBtn.setAttribute("aria-label", `Export session ${session.tabTitle || "Untitled tab"} as CSV`);
+  exportBtn.textContent = "⤓";
+  exportBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void getSessionEvents(session.id).then((events) => {
+      const csv = sessionEventsToCsv(session, events);
+      downloadText(`${session.id}.csv`, csv, "text/csv");
+    });
+  });
+  actions.appendChild(exportBtn);
   const deleteBtn = document.createElement("button");
   deleteBtn.className = "icon-btn";
   deleteBtn.title = "Delete session";
@@ -271,6 +320,9 @@ function renderSession(session: SessionSummary, onDeleted: () => void): HTMLElem
 async function render(): Promise<void> {
   container.replaceChildren();
   const sessions = await listSessions();
+  const hasSessions = sessions.length > 0;
+  exportJsonBtn.disabled = !hasSessions;
+  exportCsvBtn.disabled = !hasSessions;
 
   if (sessions.length === 0) {
     countEl.textContent = "";
@@ -297,5 +349,43 @@ async function render(): Promise<void> {
     container.appendChild(renderSession(session, () => void render()));
   }
 }
+
+exportJsonBtn.addEventListener("click", () => {
+  void (async () => {
+    const sessions = await listSessions();
+    const payload = await Promise.all(
+      sessions.map(async (s) => ({ session: s, events: await getSessionEvents(s.id) })),
+    );
+    downloadText(`countenance-export-${Date.now()}.json`, JSON.stringify(payload, null, 2), "application/json");
+  })();
+});
+
+exportCsvBtn.addEventListener("click", () => {
+  void (async () => {
+    const sessions = await listSessions();
+    const allEvents = await Promise.all(sessions.map(async (s) => ({ session: s, events: await getSessionEvents(s.id) })));
+    const header = ["sessionId", "tabTitle", "sessionStartedAt", "sessionEndedAt", "eventTimestamp", "offsetSeconds", "speakerId", "label", "confidence"].join(",");
+    const rows: string[] = [header];
+    for (const { session, events } of allEvents) {
+      for (const e of events) {
+        const offset = Math.round((e.timestamp - session.startedAt) / 1000);
+        rows.push(
+          [
+            csvEscape(session.id),
+            csvEscape(session.tabTitle),
+            String(session.startedAt),
+            String(session.endedAt ?? ""),
+            String(e.timestamp),
+            String(offset),
+            String(e.speakerId),
+            csvEscape(e.label),
+            String(e.confidence),
+          ].join(","),
+        );
+      }
+    }
+    downloadText(`countenance-export-${Date.now()}.csv`, rows.join("\n"), "text/csv");
+  })();
+});
 
 void render();

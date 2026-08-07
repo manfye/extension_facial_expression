@@ -28,13 +28,33 @@ export default defineManifest({
   },
   content_scripts: [
     {
-      matches: ["<all_urls>"],
+      // Auto-injected on meeting surfaces + YouTube (demo). Other sites via optional_host_permissions.
+      matches: [
+        "https://meet.google.com/*",
+        "https://*.zoom.us/*",
+        "https://teams.live.com/*",
+        "https://teams.microsoft.com/*",
+        "https://*.whereby.com/*",
+        "https://*.webex.com/*",
+        "https://www.youtube.com/*",
+        "https://*.youtube.com/*",
+      ],
       js: ["src/content/index.ts"],
       run_at: "document_idle",
     },
   ],
-  permissions: ["tabCapture", "offscreen", "storage", "scripting", "activeTab"],
-  host_permissions: ["<all_urls>"],
+  permissions: ["tabCapture", "offscreen", "storage", "scripting", "activeTab", "desktopCapture"],
+  host_permissions: [
+    "https://meet.google.com/*",
+    "https://*.zoom.us/*",
+    "https://teams.live.com/*",
+    "https://teams.microsoft.com/*",
+    "https://*.whereby.com/*",
+    "https://*.webex.com/*",
+    "https://www.youtube.com/*",
+    "https://*.youtube.com/*",
+  ],
+  optional_host_permissions: ["<all_urls>"],
   // MV3's default extension_pages CSP is "script-src 'self'; object-src 'self';" — it does
   // NOT include 'wasm-unsafe-eval' unless declared explicitly. Without it, WebAssembly.instantiate
   // itself is blocked in the offscreen document, breaking onnxruntime-web's wasm backend.

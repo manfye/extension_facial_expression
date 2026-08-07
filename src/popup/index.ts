@@ -26,6 +26,9 @@ const batterySaverCheckbox = document.getElementById("battery-saver") as HTMLInp
 const historyLink = document.getElementById("history-link") as HTMLAnchorElement;
 const privacyCard = document.getElementById("privacy-card") as HTMLElement;
 const privacyAcknowledge = document.getElementById("privacy-acknowledge") as HTMLButtonElement;
+const onboardingCard = document.getElementById("onboarding-card") as HTMLElement;
+const onboardingDismiss = document.getElementById("onboarding-dismiss") as HTMLButtonElement;
+const videoHint = document.getElementById("video-hint") as HTMLParagraphElement;
 const confidenceInput = document.getElementById("confidence-threshold") as HTMLInputElement;
 const confidenceValue = document.getElementById("confidence-value") as HTMLSpanElement;
 const retentionSelect = document.getElementById("retention-days") as HTMLSelectElement;
@@ -79,10 +82,70 @@ async function refreshStatus(): Promise<void> {
   }
 }
 
+function isAutoAllowedUrl(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return (
+      hostname === "meet.google.com" ||
+      hostname.endsWith(".zoom.us") ||
+      hostname === "teams.live.com" ||
+      hostname === "teams.microsoft.com" ||
+      hostname.endsWith(".whereby.com") ||
+      hostname.endsWith(".webex.com") ||
+      hostname === "www.youtube.com" ||
+      hostname.endsWith(".youtube.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function toOriginPattern(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return `${parsed.origin}/*`;
+  } catch {
+    return null;
+  }
+}
+
+async function ensureOptionalPermissionForActiveTab(): Promise<void> {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.url) return;
+  if (isAutoAllowedUrl(tab.url)) return;
+  const pattern = toOriginPattern(tab.url);
+  if (!pattern) return;
+  // Request directly — if already granted, Chrome resolves true without prompting,
+  // avoiding extra contains() round-trips that break the user-gesture window.
+  const granted = await chrome.permissions.request({ origins: [pattern] });
+  if (!granted) throw new Error("Permission denied for this site. Allow access to overlay expressions here.");
+  // If permission was already granted, request() returns true without a prompt and no reload needed.
+  // Only throw reload error when we actually had to grant (detected by checking contains afterwards would be racy,
+  // so we check if a prompt was needed via the fact that we just requested — Chrome doesn't tell us,
+  // so we probe: if tab still has no content-script, the next Start will still need reload; we optimistically
+  // require reload only when the tab had no prior grant. Simplify: if we got here, permission now exists,
+  // but content-script may still need reload — try a lightweight probe, else ask reload.
+  try {
+    const probe = await chrome.tabs.sendMessage(tab.id!, { type: "expression-results", tabId: tab.id!, faces: [] }).catch(() => null);
+    // If probe succeeded (no throw), content-script already present — no reload needed
+    if (probe !== null) return;
+  } catch (_e) {
+    void _e;
+  }
+  throw new Error("Permission granted — please reload this page and click Start again.");
+}
+
 toggleButton.addEventListener("click", async () => {
   toggleButton.disabled = true;
   if (!toggleButton.classList.contains("running")) statusEl.textContent = "Starting on-device models…";
   try {
+    // Request optional host permission up-front from popup gesture context.
+    const activeTabIdCheck = await chrome.storage.session.get("activeTabId");
+    const isRunning = typeof activeTabIdCheck["activeTabId"] === "number";
+    if (!isRunning) {
+      await ensureOptionalPermissionForActiveTab();
+    }
     const response = (await chrome.runtime.sendMessage({
       type: "toggle-detection",
     } satisfies ExtensionMessage)) as ExtensionMessage | undefined;
@@ -104,7 +167,39 @@ privacyAcknowledge.addEventListener("click", async () => {
   await setPrivacyAcknowledged(true);
   privacyCard.hidden = true;
   toggleButton.disabled = false;
+  void maybeShowOnboarding();
 });
+
+const ONBOARDING_KEY = "onboardingDismissed";
+async function maybeShowOnboarding(): Promise<void> {
+  const { [ONBOARDING_KEY]: dismissed } = await chrome.storage.local.get(ONBOARDING_KEY);
+  if (dismissed) return;
+  const acknowledged = await getPrivacyAcknowledged();
+  if (!acknowledged) return;
+  onboardingCard.hidden = false;
+}
+onboardingDismiss.addEventListener("click", async () => {
+  await chrome.storage.local.set({ [ONBOARDING_KEY]: true });
+  onboardingCard.hidden = true;
+});
+void maybeShowOnboarding();
+
+async function updateVideoHint(): Promise<void> {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) return;
+    // Probe for <video> element via scripting — if none, show hint
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => document.querySelectorAll("video").length,
+    });
+    const hasVideo = results?.[0]?.result ? results[0].result > 0 : false;
+    videoHint.style.display = hasVideo ? "none" : "block";
+  } catch {
+    videoHint.style.display = "none";
+  }
+}
+void updateVideoHint();
 
 overlayStyleSelect.addEventListener("change", () => {
   void setOverlayStyle(overlayStyleSelect.value as OverlayStyle);

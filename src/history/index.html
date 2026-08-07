@@ -53,10 +53,33 @@
       }
       header {
         display: flex;
-        align-items: baseline;
+        align-items: center;
         justify-content: space-between;
         margin-bottom: 24px;
         gap: 12px;
+        flex-wrap: wrap;
+      }
+      .export-actions {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .export-btn {
+        font: 13px/1 system-ui, sans-serif;
+        font-weight: 600;
+        padding: 7px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        cursor: pointer;
+      }
+      .export-btn:hover {
+        background: var(--surface-raised);
+      }
+      .export-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
       }
       h1 {
         font-size: 20px;
@@ -334,8 +357,14 @@
   <body>
     <div class="page">
       <header>
-        <h1>Session history</h1>
-        <span id="session-count"></span>
+        <div style="display: flex; align-items: baseline; gap: 12px">
+          <h1>Session history</h1>
+          <span id="session-count"></span>
+        </div>
+        <div class="export-actions">
+          <button id="export-json" class="export-btn" type="button">Export JSON</button>
+          <button id="export-csv" class="export-btn" type="button">Export CSV</button>
+        </div>
       </header>
       <div id="sessions"></div>
     </div>

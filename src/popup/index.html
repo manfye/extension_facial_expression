@@ -248,6 +248,13 @@
       <button id="privacy-acknowledge" type="button">I understand</button>
     </section>
 
+    <section class="privacy-card" id="onboarding-card" aria-labelledby="onboarding-title" hidden>
+      <strong id="onboarding-title">How to use</strong>
+      <p>1. Open a video call (Meet / Zoom web / Teams) in this tab.<br />2. Click Start — grant site access if asked, then reload.<br />3. Emojis / labels float near faces; check history after.</p>
+      <button id="onboarding-dismiss" type="button">Got it</button>
+    </section>
+    <p id="video-hint" style="display:none; margin:6px 0 8px; font-size:11px; color:var(--danger);">No video detected in this tab — join a call with camera on, then Start.</p>
+
     <div class="section-label">Settings</div>
     <label for="overlay-style">Overlay style</label>
     <select id="overlay-style">

@@ -84,8 +84,74 @@ function getMediaStreamId(tabId: number): Promise<string> {
   });
 }
 
+function isAutoAllowedUrl(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return (
+      hostname === "meet.google.com" ||
+      hostname.endsWith(".zoom.us") ||
+      hostname === "teams.live.com" ||
+      hostname === "teams.microsoft.com" ||
+      hostname.endsWith(".whereby.com") ||
+      hostname.endsWith(".webex.com") ||
+      hostname === "www.youtube.com" ||
+      hostname.endsWith(".youtube.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function toOriginPattern(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return `${parsed.origin}/*`;
+  } catch {
+    return null;
+  }
+}
+
+async function ensureOptionalHostPermission(tab: chrome.tabs.Tab): Promise<void> {
+  if (!tab.url) return;
+  if (isAutoAllowedUrl(tab.url)) return;
+  const pattern = toOriginPattern(tab.url);
+  if (!pattern) return;
+  const has = await chrome.permissions.contains({ origins: [pattern] });
+  if (has) return;
+  // Also covers case where user previously granted <all_urls>
+  const hasAll = await chrome.permissions.contains({ origins: ["<all_urls>"] });
+  if (hasAll) return;
+  const granted = await chrome.permissions.request({ origins: [pattern] });
+  if (!granted) {
+    throw new Error("Permission denied for this site. Allow access to overlay expressions here.");
+  }
+  // Content scripts declared with optional_host_permissions are only injected on
+  // next navigation. The current tab was already loaded before the grant, so the
+  // overlay won't be reachable until it reloads.
+  throw new Error("Permission granted — please reload this page and click Start again.");
+}
+
 async function startDetection(tabId: number): Promise<void> {
-  const streamId = await getMediaStreamId(tabId);
+  let streamId: string;
+  let captureSource: "tab" | "desktop" = "tab";
+  try {
+    streamId = await getMediaStreamId(tabId);
+  } catch (error) {
+    console.warn("[capture] tabCapture failed, trying desktopCapture fallback", error);
+    streamId = await new Promise<string>((resolve, reject) => {
+      try {
+        chrome.desktopCapture.chooseDesktopMedia(["screen", "window"], (id) => {
+          const lastErr = chrome.runtime.lastError;
+          if (lastErr || !id) reject(new Error(lastErr?.message ?? "Desktop capture cancelled or unavailable."));
+          else resolve(id);
+        });
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    });
+    captureSource = "desktop";
+  }
   await ensureOffscreenDocument();
 
   const tab = await chrome.tabs.get(tabId);
@@ -100,6 +166,7 @@ async function startDetection(tabId: number): Promise<void> {
       sessionId: session.id,
       confidenceThreshold: await getConfidenceThreshold(),
       batterySaver: await getBatterySaver(),
+      captureSource,
     } satisfies ExtensionMessage)) as ExtensionMessage | undefined;
     if (ready?.type !== "capture-ready") {
       throw new Error("The on-device detector did not finish initializing.");
@@ -135,6 +202,18 @@ async function stopDetection(): Promise<void> {
 chrome.tabs.onRemoved.addListener((tabId) => {
   void (async () => {
     if ((await getActiveTabId()) === tabId) await stopDetection();
+  })();
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  void (async () => {
+    // Navigation or reload in the captured tab invalidates the tabCapture stream.
+    if (changeInfo.url !== undefined || changeInfo.status === "loading") {
+      if ((await getActiveTabId()) === tabId) {
+        await setLastError("Tab navigated — detection stopped. Start again on the new page.");
+        await stopDetection();
+      }
+    }
   })();
 });
 
@@ -201,6 +280,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
           sendResponse({ type: "detection-error", message: "No active tab is available for capture.", recoverable: true } satisfies ExtensionMessage);
           return;
         }
+        await ensureOptionalHostPermission(tab);
         await pruneSessions(await getRetentionDays());
         await startDetection(tab.id);
         const session = await getActiveSession();

@@ -28,6 +28,7 @@ export type ExtensionMessage =
       sessionId: string;
       confidenceThreshold: number;
       batterySaver: boolean;
+      captureSource?: "tab" | "desktop";
     }
   | { type: "capture-ready"; backend: "webgpu" | "wasm" }
   | { type: "stop-detection" }

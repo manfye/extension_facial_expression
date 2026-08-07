@@ -4,3 +4,5 @@ dist_chrome
 .vite
 *.local
 .DS_Store
+*.zip
+countenance-*.zip

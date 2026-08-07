@@ -65,12 +65,10 @@ const BOX_SMOOTHING = 0.3;
 // (see the known crop-alignment accuracy gap in expression-model.ts), so a short
 // majority-vote window still let the displayed label flicker between two close calls.
 const LABEL_HISTORY = 9;
-// Raised from 3 — with a single flaky BlazeFace miss every few ticks (a known issue,
-// see MIN_DETECTION_CONFIDENCE tuning in offscreen/index.ts), 3 misses (~0.6s at the
-// normal tick rate) was enough to drop a still-present face's track and re-spawn it
-// under a brand new id on the very next frame. This was the direct cause of a single
-// on-screen person accumulating speaker ids #1, #2, #3... in a single session.
-const MAX_FRAMES_UNSEEN = 15;
+// Keep a bit of grace for a single missed detector tick (~1s), but don't linger
+// on-screen when the person actually left — display is gated to framesSinceSeen===0
+// below, so longer grace only helps reacquire the same id without showing a ghost box.
+const MAX_FRAMES_UNSEEN = 6;
 // Even with the grace period above, a track can still lapse for longer than that (e.g.
 // the face briefly leaves frame, or a long run of misses in a row). Rather than let a
 // re-detected face spawn a new id outright, unmatched detections first get a chance to
@@ -121,6 +119,47 @@ function majorityLabel(history: string[]): string {
   return best;
 }
 
+function findOptimalAssignment(tracks: Track[], detections: RawDetection[]): Map<number, number> {
+  const n = tracks.length;
+  const m = detections.length;
+  let bestScore = -1;
+  let bestMatches = -1;
+  let bestAssign = new Map<number, number>();
+  const used = new Array<boolean>(m).fill(false);
+  const current = new Map<number, number>();
+
+  function dfs(idx: number, score: number): void {
+    if (idx >= n) {
+      const matches = current.size;
+      if (score > bestScore || (score === bestScore && matches > bestMatches)) {
+        bestScore = score;
+        bestMatches = matches;
+        bestAssign = new Map(current);
+      }
+      return;
+    }
+    // Leave unmatched
+    dfs(idx + 1, score);
+    // Try each detection
+    for (let j = 0; j < m; j++) {
+      if (used[j]) continue;
+      const d = detections[j];
+      const t = tracks[idx];
+      if (!d || !t) continue;
+      const s = iou(t.box, d.box);
+      if (s < IOU_MATCH_THRESHOLD) continue;
+      used[j] = true;
+      current.set(idx, j);
+      dfs(idx + 1, score + s);
+      current.delete(idx);
+      used[j] = false;
+    }
+  }
+
+  dfs(0, 0);
+  return bestAssign;
+}
+
 export class FaceTracker {
   private tracks: Track[] = [];
   private recentlyLost: LostTrack[] = [];
@@ -128,33 +167,19 @@ export class FaceTracker {
 
   update(detections: RawDetection[]): TrackedFace[] {
     const now = Date.now();
-    const unmatched = new Set(detections.map((_, i) => i));
     const nextTracks: Track[] = [];
 
     // Drop expired entries from the reacquisition buffer up front.
     this.recentlyLost = this.recentlyLost.filter((lost) => now - lost.lostAt <= REACQUIRE_WINDOW_MS);
 
-    // Greedy nearest-IoU matching, processed in descending track-box size so the
-    // largest (usually closest/most confident) faces claim their best match first
-    // when two faces' boxes both overlap the same detection.
-    const orderedTracks = [...this.tracks].sort(
-      (a, b) => b.box.width * b.box.height - a.box.width * a.box.height,
-    );
+    const assignment = findOptimalAssignment(this.tracks, detections);
+    const matchedDetections = new Set<number>(assignment.values());
 
-    for (const track of orderedTracks) {
-      let bestIdx = -1;
-      let bestIou = IOU_MATCH_THRESHOLD;
-      for (const i of unmatched) {
-        const detection = detections[i];
-        if (!detection) continue;
-        const score = iou(track.box, detection.box);
-        if (score > bestIou) {
-          bestIou = score;
-          bestIdx = i;
-        }
-      }
-
-      if (bestIdx === -1) {
+    for (let tIdx = 0; tIdx < this.tracks.length; tIdx++) {
+      const track = this.tracks[tIdx];
+      if (!track) continue;
+      const dIdx = assignment.get(tIdx);
+      if (dIdx === undefined) {
         if (track.framesSinceSeen + 1 <= MAX_FRAMES_UNSEEN) {
           nextTracks.push({ ...track, framesSinceSeen: track.framesSinceSeen + 1 });
         } else {
@@ -163,9 +188,8 @@ export class FaceTracker {
         continue;
       }
 
-      const detection = detections[bestIdx];
+      const detection = detections[dIdx];
       if (!detection) continue;
-      unmatched.delete(bestIdx);
 
       const labelHistory = [detection.label, ...track.labelHistory].slice(0, LABEL_HISTORY);
       const majority = majorityLabel(labelHistory);
@@ -190,8 +214,9 @@ export class FaceTracker {
       });
     }
 
-    for (const i of unmatched) {
-      const detection = detections[i];
+    for (let dIdx = 0; dIdx < detections.length; dIdx++) {
+      if (matchedDetections.has(dIdx)) continue;
+      const detection = detections[dIdx];
       if (!detection) continue;
 
       // Before minting a new id, check whether this detection is close to where a
@@ -227,10 +252,11 @@ export class FaceTracker {
 
     this.tracks = nextTracks;
 
-    // Emit every surviving track, not just ones matched this exact frame — FaceDetector
-    // occasionally misses a real face for a single frame, and without this a track would
-    // flicker off and back on every time that happens instead of holding its last position.
-    return this.tracks.filter((track) => track.consecutiveSeen >= MIN_STABLE_FRAMES).map((track) => ({
+    // Only emit tracks that were matched this frame — so the box disappears immediately
+    // when the face leaves, instead of lingering as a ghost for MAX_FRAMES_UNSEEN.
+    // A single missed tick is tolerated via the reacquire buffer above, not by holding
+    // the ghost on-screen.
+    return this.tracks.filter((track) => track.consecutiveSeen >= MIN_STABLE_FRAMES && track.framesSinceSeen === 0).map((track) => ({
       id: track.id,
       box: track.box,
       label: track.displayedLabel,
