@@ -1,7 +1,7 @@
 # Model files
 
-Two files load at runtime via `chrome.runtime.getURL("models/...")` and are downloaded from their
-upstream model repositories:
+Three files load at runtime via `chrome.runtime.getURL("models/...")` and are downloaded from their
+upstream model repositories (the third is optional, lazy-loaded only for re-ID):
 
 ```sh
 curl -L -o public/models/facial_expression_recognition_mobilefacenet_2022july.onnx \
@@ -9,6 +9,10 @@ curl -L -o public/models/facial_expression_recognition_mobilefacenet_2022july.on
 
 curl -L -o public/models/face_detection_yunet_2023mar.onnx \
   https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
+
+# Optional — on-demand re-identification (only when IoU is ambiguous, e.g. face returns after gap)
+curl -L -o public/models/face_recognition_sface_2021dec.onnx \
+  https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx
 ```
 
 - **`facial_expression_recognition_mobilefacenet_2022july.onnx`** — expression classifier, loaded by

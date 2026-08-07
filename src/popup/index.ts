@@ -1,4 +1,4 @@
-import type { ExtensionMessage } from "../lib/messaging";
+import type { ExtensionMessage, FaceExpression } from "../lib/messaging";
 import {
   getConfidenceThreshold,
   getBatterySaver,
@@ -29,6 +29,11 @@ const privacyAcknowledge = document.getElementById("privacy-acknowledge") as HTM
 const onboardingCard = document.getElementById("onboarding-card") as HTMLElement;
 const onboardingDismiss = document.getElementById("onboarding-dismiss") as HTMLButtonElement;
 const videoHint = document.getElementById("video-hint") as HTMLParagraphElement;
+const liveLine = document.getElementById("live-line") as HTMLDivElement;
+const livePreview = document.getElementById("live-preview") as HTMLDivElement;
+const liveEmoji = document.getElementById("live-emoji") as HTMLDivElement;
+const liveLabel = document.getElementById("live-label") as HTMLDivElement;
+const liveConf = document.getElementById("live-conf") as HTMLDivElement;
 const confidenceInput = document.getElementById("confidence-threshold") as HTMLInputElement;
 const confidenceValue = document.getElementById("confidence-value") as HTMLSpanElement;
 const retentionSelect = document.getElementById("retention-days") as HTMLSelectElement;
@@ -47,8 +52,37 @@ function updateConfidenceLabel(): void {
   confidenceValue.textContent = `${confidenceInput.value}%`;
 }
 
+function renderLive(faces: FaceExpression[] | undefined): void {
+  if (!faces || faces.length === 0) {
+    liveLine.style.display = "none";
+    liveLine.classList.remove("show");
+    liveLine.textContent = "";
+    livePreview.classList.remove("show");
+    return;
+  }
+  const primary = faces[0]!;
+  // emoji via same helper as content — inline map to avoid extra import
+  const emojiMap: Record<string, string> = {
+    angry: "😠",
+    disgust: "🤢",
+    fearful: "😨",
+    happy: "😄",
+    neutral: "😐",
+    sad: "😢",
+    surprised: "😲",
+    uncertain: "❓",
+  };
+  liveEmoji.textContent = emojiMap[primary.label] ?? "🙂";
+  liveLabel.textContent = primary.label;
+  liveConf.textContent = `${Math.round(primary.confidence * 100)}%` + (faces.length > 1 ? ` · +${faces.length - 1} more` : "");
+  livePreview.classList.add("show");
+  liveLine.textContent = faces.map((f) => `${f.label} (${Math.round(f.confidence * 100)}%)`).join(" · ");
+  liveLine.classList.add("show");
+  liveLine.style.display = "block";
+}
+
 function render(running: boolean, sessionStartedAt?: number, error?: string, backend?: "webgpu" | "wasm"): void {
-  toggleButton.textContent = running ? "Stop detection" : "Start detection";
+  toggleButton.innerHTML = running ? "■ Stop detection" : "<span>▶</span> Start detection";
   toggleButton.classList.toggle("running", running);
   statusDot.classList.toggle("running", running);
 
@@ -66,6 +100,7 @@ function render(running: boolean, sessionStartedAt?: number, error?: string, bac
     timerHandle = setInterval(update, 1000);
   } else {
     statusEl.textContent = error ? `Error: ${error}` : "Idle";
+    renderLive(undefined);
   }
 }
 
@@ -253,4 +288,13 @@ void getConfidenceThreshold().then((value) => {
 });
 void getRetentionDays().then((value) => {
   retentionSelect.value = String(value);
+});
+
+chrome.runtime.onMessage.addListener((message: ExtensionMessage) => {
+  if (message.type === "expression-results") {
+    renderLive(message.faces);
+  } else if (message.type === "stop-detection") {
+    renderLive(undefined);
+  }
+  return false;
 });

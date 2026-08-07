@@ -6,281 +6,451 @@
     <style>
       :root {
         color-scheme: light dark;
-        --bg: #fafafa;
+        --bg: #f7f7f9;
         --surface: #ffffff;
-        --border: #e5e5ea;
-        --text: #1a1a1e;
-        --text-muted: #6b6b76;
+        --surface-hover: #f2f2f7;
+        --surface-raised: #f0f0f5;
+        --border: #e7e7ec;
+        --border-strong: #d8d8e2;
+        --text: #1e1e23;
+        --text-muted: #6e6e7a;
+        --text-faint: #9a9aa6;
         --accent: #6d5ef8;
         --accent-hover: #5c4be8;
+        --accent-soft: rgba(109, 94, 248, 0.1);
         --accent-text: #ffffff;
         --danger: #e5484d;
-        --success: #2fb865;
-        --ring: rgba(109, 94, 248, 0.35);
+        --danger-soft: rgba(229, 72, 77, 0.08);
+        --success: #1a9e5a;
+        --success-soft: rgba(26, 158, 90, 0.1);
+        --ring: rgba(109, 94, 248, 0.3);
+        --shadow: 0 1px 3px rgba(16, 16, 24, 0.06), 0 8px 24px rgba(16, 16, 24, 0.06);
+        --radius: 12px;
+        --radius-sm: 8px;
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --bg: #17171b;
-          --surface: #1f1f24;
-          --border: #2e2e35;
-          --text: #f2f2f5;
-          --text-muted: #96969f;
+          --bg: #15151a;
+          --surface: #202027;
+          --surface-hover: #272732;
+          --surface-raised: #2a2a35;
+          --border: #2e2e3a;
+          --border-strong: #3a3a4a;
+          --text: #f0f0f5;
+          --text-muted: #9a9aa6;
+          --text-faint: #6e6e7a;
           --accent: #8a7bff;
           --accent-hover: #9a8dff;
-          --accent-text: #14121f;
+          --accent-soft: rgba(138, 123, 255, 0.15);
+          --accent-text: #16131f;
           --danger: #ff6b6f;
-          --success: #3ecf7e;
+          --danger-soft: rgba(255, 107, 111, 0.12);
+          --success: #34d399;
+          --success-soft: rgba(52, 211, 153, 0.12);
           --ring: rgba(138, 123, 255, 0.35);
+          --shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
         }
       }
-      * {
-        box-sizing: border-box;
-      }
+      * { box-sizing: border-box; }
       body {
-        width: 260px;
+        width: 340px;
         margin: 0;
-        padding: 16px;
-        font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        padding: 0;
+        font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
         color: var(--text);
         background: var(--bg);
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 16px 12px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+        position: sticky;
+        top: 0;
+        z-index: 1;
       }
       .brand {
         display: flex;
         align-items: center;
-        gap: 8px;
-        margin-bottom: 12px;
+        gap: 10px;
       }
       .brand-icon {
-        width: 22px;
-        height: 22px;
-        border-radius: 6px;
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
         display: block;
         object-fit: cover;
         flex-shrink: 0;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.1);
       }
       .brand-name {
-        font-weight: 600;
-        font-size: 13px;
-        letter-spacing: -0.01em;
+        font-weight: 700;
+        font-size: 14px;
+        letter-spacing: -0.02em;
       }
-      .status-card {
+      .brand-sub {
+        font-size: 10px;
+        color: var(--text-faint);
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        margin-top: -2px;
+      }
+      .content {
+        padding: 14px 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .card {
         background: var(--surface);
         border: 1px solid var(--border);
-        border-radius: 10px;
-        padding: 12px;
-        margin-bottom: 12px;
+        border-radius: var(--radius);
+        padding: 14px;
+        box-shadow: var(--shadow);
       }
-      .privacy-card {
-        background: var(--accent-soft, rgba(109, 94, 248, 0.1));
-        border: 1px solid var(--border);
-        border-radius: 10px;
-        padding: 10px;
-        margin-bottom: 12px;
-        font-size: 11px;
-        color: var(--text-muted);
+      .status-card {
+        padding: 0;
+        overflow: hidden;
       }
-      .privacy-card p { margin: 0 0 8px; }
-      .privacy-card button,
-      .text-button {
-        border: 0;
-        background: transparent;
-        color: var(--accent);
-        padding: 4px 0;
-        font: inherit;
-        font-weight: 600;
-        cursor: pointer;
+      .status-main {
+        padding: 14px;
       }
       .status-row {
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 8px;
         margin-bottom: 10px;
       }
       .status-dot {
-        width: 8px;
-        height: 8px;
+        width: 9px;
+        height: 9px;
         border-radius: 50%;
-        background: var(--text-muted);
+        background: var(--text-faint);
         flex-shrink: 0;
+        transition: background 0.2s;
       }
       .status-dot.running {
         background: var(--success);
-        box-shadow: 0 0 0 0 rgba(63, 207, 126, 0.5);
+        box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5);
         animation: pulse 1.8s infinite;
       }
       @keyframes pulse {
-        0% {
-          box-shadow: 0 0 0 0 rgba(63, 207, 126, 0.45);
-        }
-        70% {
-          box-shadow: 0 0 0 6px rgba(63, 207, 126, 0);
-        }
-        100% {
-          box-shadow: 0 0 0 0 rgba(63, 207, 126, 0);
-        }
+        0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.45); }
+        70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); }
+        100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
       }
       #status {
-        font-size: 12px;
+        font-size: 12.5px;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+        flex: 1;
+        margin: 0;
+      }
+      #live-preview {
+        display: none;
+        align-items: center;
+        gap: 10px;
+        margin-top: 10px;
+        padding: 10px;
+        background: var(--surface-raised);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+      }
+      #live-preview.show { display: flex; }
+      #live-emoji {
+        font-size: 28px;
+        line-height: 1;
+        flex-shrink: 0;
+      }
+      #live-text {
+        flex: 1;
+        min-width: 0;
+      }
+      #live-label {
+        font-weight: 650;
+        font-size: 13px;
+        text-transform: capitalize;
+        line-height: 1.1;
+      }
+      #live-conf {
+        font-size: 11px;
         color: var(--text-muted);
         font-variant-numeric: tabular-nums;
       }
+      #live-line {
+        display: none;
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+        font-size: 11.5px;
+        color: var(--text-muted);
+        line-height: 1.4;
+      }
+      #live-line.show { display: block; }
       button#toggle {
         width: 100%;
-        padding: 9px;
+        padding: 10px 14px;
         font: inherit;
-        font-weight: 600;
+        font-weight: 650;
+        font-size: 13.5px;
         cursor: pointer;
         border: none;
-        border-radius: 8px;
+        border-radius: 10px;
         background: var(--accent);
         color: var(--accent-text);
-        transition:
-          background 0.15s ease,
-          transform 0.05s ease;
+        transition: background 0.15s, transform 0.06s, box-shadow 0.15s;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        box-shadow: 0 1px 2px rgba(109,94,248,0.3);
       }
-      button#toggle:hover {
-        background: var(--accent-hover);
-      }
-      button#toggle:active {
-        transform: scale(0.98);
-      }
-      button#toggle:disabled {
-        opacity: 0.6;
-        cursor: default;
-      }
+      button#toggle:hover { background: var(--accent-hover); box-shadow: 0 2px 8px rgba(109,94,248,0.35); }
+      button#toggle:active { transform: scale(0.98); }
+      button#toggle:disabled { opacity: 0.55; cursor: default; box-shadow: none; }
       button#toggle.running {
-        background: transparent;
+        background: var(--surface);
         color: var(--danger);
-        border: 1px solid var(--danger);
+        border: 1.5px solid var(--danger);
+        box-shadow: none;
       }
-      button#toggle.running:hover {
-        background: rgba(229, 72, 77, 0.08);
+      button#toggle.running:hover { background: var(--danger-soft); }
+      .info-card {
+        background: var(--accent-soft);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 11px 12px;
+        font-size: 11.5px;
+        line-height: 1.5;
+        color: var(--text-muted);
+      }
+      .info-card strong { color: var(--text); font-size: 12px; }
+      .info-card p { margin: 4px 0 8px; }
+      .info-card button {
+        border: 0;
+        background: var(--accent);
+        color: var(--accent-text);
+        padding: 6px 12px;
+        border-radius: 7px;
+        font: inherit;
+        font-weight: 600;
+        font-size: 11.5px;
+        cursor: pointer;
+      }
+      .info-card button:hover { background: var(--accent-hover); }
+      .info-card[hidden] { display: none; }
+      #video-hint {
+        display: none;
+        margin: 0;
+        padding: 9px 11px;
+        font-size: 11px;
+        line-height: 1.4;
+        color: var(--danger);
+        background: var(--danger-soft);
+        border: 1px solid rgba(229,72,77,0.2);
+        border-radius: var(--radius-sm);
+      }
+      #video-hint.show { display: block; }
+      .settings-card {
+        padding: 12px 14px 14px;
       }
       .section-label {
-        font-size: 11px;
-        font-weight: 600;
+        font-size: 10.5px;
+        font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.05em;
         color: var(--text-muted);
-        margin: 4px 0 8px;
+        margin: 0 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
       }
-      label {
-        display: block;
+      .section-label::after {
+        content: "";
+        flex: 1;
+        height: 1px;
+        background: var(--border);
+      }
+      .field {
         margin-top: 10px;
-        font-size: 12px;
-        color: var(--text-muted);
       }
+      .field:first-of-type { margin-top: 0; }
+      label.field-label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 12px;
+        color: var(--text);
+        margin: 0 0 5px;
+        font-weight: 500;
+      }
+      label.field-label span.muted { color: var(--text-muted); font-weight: 400; }
+      select, input[type="range"] { width: 100%; }
       select {
-        width: 100%;
-        padding: 7px 8px;
+        padding: 8px 10px;
         font: inherit;
+        font-size: 12.5px;
         cursor: pointer;
-        margin-top: 4px;
         border: 1px solid var(--border);
-        border-radius: 7px;
+        border-radius: 8px;
         background: var(--surface);
         color: var(--text);
+        transition: border-color 0.15s;
       }
-      input[type="range"] { width: 100%; accent-color: var(--accent); }
-      .range-value { float: right; font-variant-numeric: tabular-nums; }
-      select:focus-visible,
-      button:focus-visible,
-      input:focus-visible {
-        outline: 2px solid var(--ring);
-        outline-offset: 1px;
+      select:hover { border-color: var(--border-strong); }
+      input[type="range"] { accent-color: var(--accent); height: 20px; }
+      .range-value { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; background: var(--surface-raised); padding: 2px 6px; border-radius: 20px; }
+      .toggles {
+        display: grid;
+        gap: 8px;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border);
       }
       .checkbox-row {
         display: flex;
         align-items: center;
-        gap: 7px;
-        margin-top: 12px;
-        font-size: 12px;
-        color: var(--text-muted);
+        gap: 9px;
+        font-size: 12.5px;
+        color: var(--text);
         cursor: pointer;
+        padding: 6px 8px;
+        margin: 0 -8px;
+        border-radius: 8px;
+        transition: background 0.15s;
       }
-      .checkbox-row input {
-        margin: 0;
-        accent-color: var(--accent);
+      .checkbox-row:hover { background: var(--surface-hover); }
+      .checkbox-row input { margin: 0; accent-color: var(--accent); width: 16px; height: 16px; flex-shrink: 0; }
+      .checkbox-row span { flex: 1; }
+      .checkbox-row small { color: var(--text-faint); font-size: 11px; }
+      .actions {
+        display: grid;
+        gap: 8px;
+        margin-top: 2px;
       }
       .history-link {
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
-        margin-top: 14px;
-        padding: 8px;
-        font-size: 12px;
-        font-weight: 500;
+        gap: 7px;
+        padding: 10px;
+        font-size: 12.5px;
+        font-weight: 600;
         color: var(--text);
         text-decoration: none;
         border: 1px solid var(--border);
-        border-radius: 8px;
+        border-radius: 10px;
         background: var(--surface);
-        transition: background 0.15s ease;
+        transition: all 0.15s;
       }
-      .history-link:hover {
-        background: var(--border);
+      .history-link:hover { background: var(--surface-hover); border-color: var(--border-strong); transform: translateY(-1px); }
+      .text-button {
+        border: 0;
+        background: transparent;
+        color: var(--text-faint);
+        padding: 6px;
+        font: inherit;
+        font-size: 11.5px;
+        cursor: pointer;
+        text-align: center;
+        transition: color 0.15s;
       }
-      .privacy-card[hidden] { display: none; }
-      .danger-link { color: var(--danger); }
+      .text-button:hover { color: var(--danger); }
+      .danger-link { color: var(--text-faint); }
+      select:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
       @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
       }
     </style>
   </head>
   <body>
-    <div class="brand">
-      <img class="brand-icon" src="/icons/icon128.png" alt="" />
-      <div class="brand-name">Countenance</div>
-    </div>
-
-    <div class="status-card">
-      <div class="status-row">
-        <span class="status-dot" id="status-dot"></span>
-        <p id="status">Idle</p>
+    <div class="header">
+      <div class="brand">
+        <img class="brand-icon" src="/icons/icon128.png" alt="" />
+        <div>
+          <div class="brand-name">Countenance</div>
+          <div class="brand-sub">察言观色 · On-device</div>
+        </div>
       </div>
-      <button id="toggle" disabled>Start detection</button>
     </div>
 
-    <section class="privacy-card" id="privacy-card" aria-labelledby="privacy-title">
-      <strong id="privacy-title">Private by design</strong>
-      <p>Video is processed on this device. Only the page title and expression changes are saved locally.</p>
-      <button id="privacy-acknowledge" type="button">I understand</button>
-    </section>
+    <div class="content">
+      <div class="card status-card">
+        <div class="status-main">
+          <div class="status-row">
+            <span class="status-dot" id="status-dot"></span>
+            <p id="status">Idle</p>
+          </div>
+          <button id="toggle" disabled><span>▶</span> Start detection</button>
+          <div id="live-preview">
+            <div id="live-emoji">🙂</div>
+            <div id="live-text">
+              <div id="live-label">neutral</div>
+              <div id="live-conf">—</div>
+            </div>
+          </div>
+          <div id="live-line"></div>
+        </div>
+      </div>
 
-    <section class="privacy-card" id="onboarding-card" aria-labelledby="onboarding-title" hidden>
-      <strong id="onboarding-title">How to use</strong>
-      <p>1. Open a video call (Meet / Zoom web / Teams) in this tab.<br />2. Click Start — grant site access if asked, then reload.<br />3. Emojis / labels float near faces; check history after.</p>
-      <button id="onboarding-dismiss" type="button">Got it</button>
-    </section>
-    <p id="video-hint" style="display:none; margin:6px 0 8px; font-size:11px; color:var(--danger);">No video detected in this tab — join a call with camera on, then Start.</p>
+      <section class="info-card" id="privacy-card" aria-labelledby="privacy-title">
+        <strong id="privacy-title">🔒 Private by design</strong>
+        <p>Video is processed on this device. Only page title + expression changes are saved locally.</p>
+        <button id="privacy-acknowledge" type="button">I understand →</button>
+      </section>
 
-    <div class="section-label">Settings</div>
-    <label for="overlay-style">Overlay style</label>
-    <select id="overlay-style">
-      <option value="label">Label + confidence</option>
-      <option value="emoji">Emoji</option>
-    </select>
-    <label for="confidence-threshold">Show “uncertain” below <span class="range-value" id="confidence-value">45%</span></label>
-    <input id="confidence-threshold" type="range" min="20" max="90" step="5" value="45" />
-    <label for="retention-days">Keep session history</label>
-    <select id="retention-days">
-      <option value="7">7 days</option>
-      <option value="30">30 days</option>
-      <option value="90">90 days</option>
-      <option value="0">Until I delete it</option>
-    </select>
-    <label class="checkbox-row" for="dev-mode">
-      <input type="checkbox" id="dev-mode" />
-      Dev mode (show detector keypoints)
-    </label>
-    <label class="checkbox-row" for="battery-saver">
-      <input type="checkbox" id="battery-saver" />
-      Battery saver (slower detection)
-    </label>
+      <section class="info-card" id="onboarding-card" aria-labelledby="onboarding-title" hidden>
+        <strong id="onboarding-title">✨ How to use</strong>
+        <p>1. Open a video call (Meet / Zoom / YouTube) in this tab.<br />2. Click Start — grant access if asked, then reload.<br />3. Choose <em>Animated</em> for tears/steam/sparkles.</p>
+        <button id="onboarding-dismiss" type="button">Got it</button>
+      </section>
+      <p id="video-hint">No video detected — join a call with camera on, then Start.</p>
 
-    <a href="#" id="history-link" class="history-link">📜 View session history</a>
-    <button id="delete-history" class="text-button danger-link" type="button">Delete all history</button>
+      <div class="card settings-card">
+        <div class="section-label">Display</div>
+        <div class="field">
+          <label class="field-label" for="overlay-style"><span>Overlay style</span></label>
+          <select id="overlay-style">
+            <option value="label">Label + confidence</option>
+            <option value="emoji">Emoji</option>
+            <option value="animated">Animated (all 7 effects)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="confidence-threshold"><span>Show “uncertain” below</span> <span class="range-value" id="confidence-value">45%</span></label>
+          <input id="confidence-threshold" type="range" min="20" max="90" step="5" value="45" />
+        </div>
+
+        <div class="section-label" style="margin-top:14px;">History</div>
+        <div class="field">
+          <label class="field-label" for="retention-days"><span>Keep history</span></label>
+          <select id="retention-days">
+            <option value="7">7 days</option>
+            <option value="30">30 days</option>
+            <option value="90">90 days</option>
+            <option value="0">Until I delete it</option>
+          </select>
+        </div>
+
+        <div class="toggles">
+          <label class="checkbox-row" for="dev-mode">
+            <input type="checkbox" id="dev-mode" />
+            <span>Dev mode <small>— show detector dots + 112 preview</small></span>
+          </label>
+          <label class="checkbox-row" for="battery-saver">
+            <input type="checkbox" id="battery-saver" />
+            <span>Battery saver <small>— slower, cooler</small></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="actions">
+        <a href="#" id="history-link" class="history-link"><span>📜</span> View session history</a>
+        <button id="delete-history" class="text-button danger-link" type="button">Delete all history</button>
+      </div>
+    </div>
     <script type="module" src="./index.ts"></script>
   </body>
 </html>

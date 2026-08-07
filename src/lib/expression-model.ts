@@ -103,9 +103,10 @@ export async function classifyExpression(
   frame: ImageBitmap | HTMLVideoElement,
   faceRect: { x: number; y: number; width: number; height: number },
   keypoints: { x: number; y: number }[] = [],
-): Promise<{ label: string; confidence: number }> {
+  withDebug = false,
+): Promise<{ label: string; confidence: number; debugDataUrl?: string }> {
   const canvas = acquireCanvas();
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true } as unknown as CanvasRenderingContext2DSettings);
   if (!ctx) throw new Error("2D canvas context unavailable");
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -127,7 +128,29 @@ export async function classifyExpression(
     ctx.setTransform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
     ctx.drawImage(frame, 0, 0);
   } else {
-    ctx.drawImage(frame, faceRect.x, faceRect.y, faceRect.width, faceRect.height, 0, 0, INPUT_SIZE, INPUT_SIZE);
+    const padW = faceRect.width * 0.25;
+    const padH = faceRect.height * 0.25;
+    const frameW = "videoWidth" in frame ? frame.videoWidth : frame.width;
+    const frameH = "videoHeight" in frame ? frame.videoHeight : frame.height;
+    const ex = Math.max(0, faceRect.x - padW / 2);
+    const ey = Math.max(0, faceRect.y - padH / 2);
+    const ew = Math.min(frameW - ex, faceRect.width + padW);
+    const eh = Math.min(frameH - ey, faceRect.height + padH);
+    ctx.drawImage(frame, ex, ey, ew, eh, 0, 0, INPUT_SIZE, INPUT_SIZE);
+  }
+  let debugDataUrl: string | undefined;
+  if (withDebug) {
+    try {
+      const blob = await (canvas as unknown as { convertToBlob: (opts: { type: string }) => Promise<Blob> }).convertToBlob({ type: "image/png" });
+      debugDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+    } catch (_e) {
+      void _e;
+    }
   }
   const { data } = ctx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE);
 
@@ -160,7 +183,7 @@ export async function classifyExpression(
     if ((probs[i] ?? 0) > (probs[bestIdx] ?? 0)) bestIdx = i;
   }
 
-  return { label: LABELS[bestIdx] ?? "neutral", confidence: probs[bestIdx] ?? 0 };
+  return { label: LABELS[bestIdx] ?? "neutral", confidence: probs[bestIdx] ?? 0, debugDataUrl };
 }
 
 function affineTransform(

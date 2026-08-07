@@ -2,7 +2,7 @@
 // script (reader). Uses chrome.storage.sync so they round-trip across the user's
 // signed-in Chrome instances, not just this device.
 
-export type OverlayStyle = "label" | "emoji";
+export type OverlayStyle = "label" | "emoji" | "animated";
 export type RetentionDays = 7 | 30 | 90 | 0;
 
 const OVERLAY_STYLE_KEY = "overlayStyle";
@@ -15,7 +15,7 @@ const PRIVACY_ACKNOWLEDGED_KEY = "privacyAcknowledged";
 const BATTERY_SAVER_KEY = "batterySaver";
 
 function isOverlayStyle(value: unknown): value is OverlayStyle {
-  return value === "label" || value === "emoji";
+  return value === "label" || value === "emoji" || value === "animated";
 }
 
 export async function getOverlayStyle(): Promise<OverlayStyle> {

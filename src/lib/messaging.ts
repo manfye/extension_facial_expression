@@ -29,12 +29,15 @@ export type ExtensionMessage =
       confidenceThreshold: number;
       batterySaver: boolean;
       captureSource?: "tab" | "desktop";
+      devMode?: boolean;
     }
+  | { type: "dev-mode-update"; enabled: boolean }
   | { type: "capture-ready"; backend: "webgpu" | "wasm" }
   | { type: "stop-detection" }
   | { type: "detection-status"; running: boolean; sessionStartedAt?: number; error?: string; backend?: "webgpu" | "wasm" }
   | { type: "detection-error"; message: string; recoverable: boolean }
   | { type: "expression-results"; tabId: number; faces: FaceExpression[] }
+  | { type: "debug-classifier-image"; tabId: number; dataUrl: string; label: string }
   // Sent from the offscreen document to the background service worker — chrome.storage
   // is inexplicably `undefined` when accessed directly from the offscreen document context
   // (confirmed: "TypeError: Cannot read properties of undefined (reading 'local')"), so

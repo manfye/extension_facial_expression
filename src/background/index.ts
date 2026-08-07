@@ -1,6 +1,6 @@
 import type { ExtensionMessage } from "../lib/messaging";
 import { appendSessionEvents, createSession, endSession, pruneSessions } from "../lib/session";
-import { getBatterySaver, getConfidenceThreshold, getRetentionDays } from "../lib/settings";
+import { getBatterySaver, getConfidenceThreshold, getDevMode, getRetentionDays } from "../lib/settings";
 
 // Serializes appendSessionEvents calls — each does its own storage read-modify-write,
 // and two overlapping writes to the same session's key would lose one.
@@ -167,6 +167,7 @@ async function startDetection(tabId: number): Promise<void> {
       confidenceThreshold: await getConfidenceThreshold(),
       batterySaver: await getBatterySaver(),
       captureSource,
+      devMode: await getDevMode(),
     } satisfies ExtensionMessage)) as ExtensionMessage | undefined;
     if (ready?.type !== "capture-ready") {
       throw new Error("The on-device detector did not finish initializing.");
@@ -207,7 +208,6 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   void (async () => {
-    // Navigation or reload in the captured tab invalidates the tabCapture stream.
     if (changeInfo.url !== undefined || changeInfo.status === "loading") {
       if ((await getActiveTabId()) === tabId) {
         await setLastError("Tab navigated — detection stopped. Start again on the new page.");
@@ -217,16 +217,29 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   })();
 });
 
+// Forward Dev mode toggle to offscreen (offscreen can't read chrome.storage)
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "sync" && changes.devMode) {
+    const enabled = changes.devMode.newValue === true;
+    void chrome.runtime.sendMessage({ type: "dev-mode-update", enabled } satisfies ExtensionMessage).catch(() => {});
+  }
+});
+
 chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendResponse) => {
   if (message.type === "expression-results") {
     void (async () => {
       const activeTabId = await getActiveTabId();
       if (activeTabId === null) return;
-      // Relay inference results from the offscreen document to the content script
-      // running in the captured tab, which owns the on-page overlay. This rejects
-      // with "Receiving end does not exist" whenever the tab has no content script
-      // yet (e.g. it was open before the extension was last reloaded) — harmless
-      // and expected, so swallow it rather than leaving an uncaught rejection.
+      chrome.tabs.sendMessage(activeTabId, message).catch(() => {});
+      chrome.runtime.sendMessage(message).catch(() => {});
+    })();
+    return false;
+  }
+
+  if (message.type === "debug-classifier-image") {
+    void (async () => {
+      const activeTabId = await getActiveTabId();
+      if (activeTabId === null) return;
       chrome.tabs.sendMessage(activeTabId, message).catch(() => {});
     })();
     return false;

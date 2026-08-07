@@ -26,6 +26,7 @@ export interface RawDetection {
   label: string;
   confidence: number;
   keypoints: Point[];
+  embedding?: Float32Array;
 }
 
 export interface TrackedFace {
@@ -44,10 +45,11 @@ interface Track {
   framesSinceSeen: number;
   lastConfidence: number;
   lastKeypoints: Point[];
-  // The label actually shown to the user — decoupled from the raw majority vote so it
-  // can be held steady for LABEL_HOLD_MS even while the majority itself flips around.
   displayedLabel: string;
   displayedLabelChangedAt: number;
+  pendingLabel: string;
+  pendingCount: number;
+  lastEmbedding?: Float32Array;
 }
 
 interface LostTrack {
@@ -87,6 +89,13 @@ function center(box: Box): Point {
 
 function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function cosineSimilarity(a: Float32Array, b: Float32Array): number {
+  let dot = 0;
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) dot += (a[i] ?? 0) * (b[i] ?? 0);
+  return dot;
 }
 
 function iou(a: Box, b: Box): number {
@@ -165,6 +174,10 @@ export class FaceTracker {
   private recentlyLost: LostTrack[] = [];
   private nextId = 1;
 
+  get hasRecentlyLost(): boolean {
+    return this.recentlyLost.length > 0;
+  }
+
   update(detections: RawDetection[]): TrackedFace[] {
     const now = Date.now();
     const nextTracks: Track[] = [];
@@ -193,8 +206,26 @@ export class FaceTracker {
 
       const labelHistory = [detection.label, ...track.labelHistory].slice(0, LABEL_HISTORY);
       const majority = majorityLabel(labelHistory);
+      // Require 2 consecutive ticks of the new majority to avoid 1-2 frame flicker
+      let pendingLabel = track.pendingLabel;
+      let pendingCount = track.pendingCount;
+      if (majority === pendingLabel) {
+        pendingCount += 1;
+      } else {
+        pendingLabel = majority;
+        pendingCount = 1;
+      }
       const canChange = now - track.displayedLabelChangedAt >= LABEL_HOLD_MS;
-      const displayedLabel = majority !== track.displayedLabel && canChange ? majority : track.displayedLabel;
+      const stableForTwo = pendingCount >= 2;
+      // If majority already equals displayed, reset pending
+      if (majority === track.displayedLabel) {
+        pendingLabel = majority;
+        pendingCount = 0;
+      }
+      const shouldChange = majority !== track.displayedLabel && canChange && stableForTwo;
+      const displayedLabel = shouldChange ? majority : track.displayedLabel;
+      const finalPendingLabel = shouldChange ? majority : pendingLabel;
+      const finalPendingCount = shouldChange ? 0 : pendingCount;
 
       nextTracks.push({
         id: track.id,
@@ -211,6 +242,9 @@ export class FaceTracker {
         lastKeypoints: detection.keypoints,
         displayedLabel,
         displayedLabelChangedAt: displayedLabel === track.displayedLabel ? track.displayedLabelChangedAt : now,
+        pendingLabel: finalPendingLabel,
+        pendingCount: finalPendingCount,
+        lastEmbedding: detection.embedding ?? track.lastEmbedding,
       });
     }
 
@@ -225,12 +259,27 @@ export class FaceTracker {
       // not a genuinely new person.
       const detectionCenter = center(detection.box);
       let reacquired: LostTrack | null = null;
-      let bestDistance = REACQUIRE_MAX_CENTER_DISTANCE;
-      for (const lost of this.recentlyLost) {
-        const d = distance(detectionCenter, center(lost.track.box));
-        if (d < bestDistance) {
-          bestDistance = d;
-          reacquired = lost;
+      // Prefer embedding cosine when available (on-demand SFace), fallback to center distance
+      if (detection.embedding) {
+        let bestCosine = 0.5; // SFace threshold
+        for (const lost of this.recentlyLost) {
+          const emb = lost.track.lastEmbedding;
+          if (!emb) continue;
+          const c = cosineSimilarity(detection.embedding, emb);
+          if (c > bestCosine) {
+            bestCosine = c;
+            reacquired = lost;
+          }
+        }
+      }
+      if (!reacquired) {
+        let bestDistance = REACQUIRE_MAX_CENTER_DISTANCE;
+        for (const lost of this.recentlyLost) {
+          const d = distance(detectionCenter, center(lost.track.box));
+          if (d < bestDistance) {
+            bestDistance = d;
+            reacquired = lost;
+          }
         }
       }
       if (reacquired) {
@@ -247,6 +296,9 @@ export class FaceTracker {
         lastKeypoints: detection.keypoints,
         displayedLabel: detection.label,
         displayedLabelChangedAt: now,
+        pendingLabel: detection.label,
+        pendingCount: 0,
+        lastEmbedding: detection.embedding ?? reacquired?.track.lastEmbedding,
       });
     }
 

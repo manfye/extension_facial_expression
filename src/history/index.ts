@@ -79,13 +79,59 @@ function buildSummaryChips(events: SessionEvent[]): HTMLElement | null {
   return wrap;
 }
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-// Fixed vertical order for the expression axis — must cover every label
-// expression-model.ts / emoji.ts can emit, "uncertain" included since low-confidence
-// classifications still get logged as events.
-const CHART_LABELS = ["angry", "disgust", "fearful", "surprised", "sad", "neutral", "happy", "uncertain"];
+const chartStyleSelect = document.getElementById("chart-style") as HTMLSelectElement;
+type ChartStyle = "river" | "stepped" | "heat";
+let currentChartStyle: ChartStyle = "river";
+const CHART_STYLE_KEY = "historyChartStyle";
+void chrome.storage.sync.get(CHART_STYLE_KEY).then((v) => {
+  const s = (v as Record<string, unknown>)[CHART_STYLE_KEY];
+  if (s === "river" || s === "stepped" || s === "heat") {
+    currentChartStyle = s;
+    chartStyleSelect.value = s;
+  }
+});
+chartStyleSelect.addEventListener("change", () => {
+  const v = chartStyleSelect.value as ChartStyle;
+  if (v === "river" || v === "stepped" || v === "heat") {
+    currentChartStyle = v;
+    void chrome.storage.sync.set({ [CHART_STYLE_KEY]: v });
+    // re-render open charts
+    document.querySelectorAll<HTMLElement>(".chart-wrap").forEach((el) => {
+      const sessionId = el.getAttribute("data-session-id");
+      const startedAt = Number(el.getAttribute("data-started-at"));
+      if (!sessionId || !startedAt) return;
+      const cached = (window as unknown as { __historyCache?: Map<string, { events: SessionEvent[]; session: SessionSummary }> }).__historyCache?.get(sessionId);
+      if (!cached) return;
+      const newChart = buildChart(cached.events, cached.session.startedAt, cached.session);
+      if (newChart) {
+        newChart.setAttribute("data-session-id", sessionId);
+        newChart.setAttribute("data-started-at", String(startedAt));
+        el.replaceWith(newChart);
+      }
+    });
+  }
+});
 
-function buildChart(events: SessionEvent[], sessionStartedAt: number): HTMLElement | null {
+const SVG_NS = "http://www.w3.org/2000/svg";
+const CHART_LABELS = ["angry", "disgust", "fearful", "surprised", "sad", "neutral", "happy", "uncertain"];
+const EMOTION_COLOR: Record<string, string> = {
+  angry: "#ff4d6d",
+  disgust: "#7ac47a",
+  fearful: "#88c0ff",
+  surprised: "#ffb86c",
+  sad: "#5ab0ff",
+  neutral: "#d0d0d0",
+  happy: "#ffdd33",
+  uncertain: "#9a9aa6",
+};
+
+function buildChart(events: SessionEvent[], sessionStartedAt: number, session?: SessionSummary): HTMLElement | null {
+  if (currentChartStyle === "river") return buildRiverChart(events, sessionStartedAt, session);
+  if (currentChartStyle === "heat") return buildHeatChart(events, sessionStartedAt);
+  return buildSteppedChart(events, sessionStartedAt);
+}
+
+function buildSteppedChart(events: SessionEvent[], sessionStartedAt: number): HTMLElement | null {
   if (events.length === 0) return null;
 
   const width = 640;
@@ -169,6 +215,122 @@ function buildChart(events: SessionEvent[], sessionStartedAt: number): HTMLEleme
   const wrap = document.createElement("div");
   wrap.className = "chart-wrap";
   wrap.appendChild(svg);
+  return wrap;
+}
+
+function buildRiverChart(events: SessionEvent[], sessionStartedAt: number, session?: SessionSummary): HTMLElement | null {
+  if (events.length === 0) return null;
+  const totalMs = Math.max(1, (session?.endedAt ?? events[events.length - 1]!.timestamp) - sessionStartedAt);
+  const bySpeaker = new Map<number, SessionEvent[]>();
+  for (const e of events) {
+    const l = bySpeaker.get(e.speakerId) ?? [];
+    l.push(e);
+    bySpeaker.set(e.speakerId, l);
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "chart-wrap";
+  // donut summary
+  const counts = new Map<string, number>();
+  for (const e of events) counts.set(e.label, (counts.get(e.label) ?? 0) + 1);
+  const total = events.length;
+  const donut = document.createElement("div");
+  donut.style.cssText = "display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; font-size:11px; color:var(--text-muted);";
+  for (const [label, c] of [...counts.entries()].sort((a, b) => b[1] - a[1])) {
+    const chip = document.createElement("span");
+    chip.style.cssText = `display:inline-flex; align-items:center; gap:4px; padding:2px 7px; border-radius:20px; background:var(--surface-raised); border:1px solid var(--border);`;
+    const dot = document.createElement("span");
+    dot.style.cssText = `width:7px; height:7px; border-radius:50%; background:${EMOTION_COLOR[label] ?? "#888"};`;
+    chip.appendChild(dot);
+    chip.appendChild(document.createTextNode(`${label} ${Math.round((c / total) * 100)}%`));
+    donut.appendChild(chip);
+  }
+  wrap.appendChild(donut);
+  // per speaker river
+  for (const [speakerId, list] of [...bySpeaker.entries()].sort((a, b) => a[0] - b[0])) {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex; align-items:center; gap:8px; margin-bottom:6px;";
+    const lab = document.createElement("span");
+    lab.style.cssText = `font-size:11px; color:var(--text-muted); min-width:42px; display:flex; align-items:center; gap:4px;`;
+    const dot = document.createElement("span");
+    dot.style.cssText = `width:7px; height:7px; border-radius:50%; background:${colorForId(speakerId)};`;
+    lab.appendChild(dot);
+    lab.appendChild(document.createTextNode(`#${speakerId}`));
+    row.appendChild(lab);
+    const bar = document.createElement("div");
+    bar.style.cssText = "flex:1; height:22px; display:flex; border-radius:6px; overflow:hidden; border:1px solid var(--border); background:var(--surface-raised);";
+    const sorted = [...list].sort((a, b) => a.timestamp - b.timestamp);
+    for (let i = 0; i < sorted.length; i++) {
+      const cur = sorted[i]!;
+      const nxt = sorted[i + 1];
+      const segMs = (nxt ? nxt.timestamp : (session?.endedAt ?? cur.timestamp + 1000)) - cur.timestamp;
+      const w = Math.max(2, (segMs / totalMs) * 100);
+      const seg = document.createElement("div");
+      seg.style.cssText = `width:${w}%; background:${EMOTION_COLOR[cur.label] ?? "#888"}; display:flex; align-items:center; justify-content:center; font-size:10px;`;
+      seg.title = `${cur.label} ${Math.round(cur.confidence * 100)}% @ +${Math.round((cur.timestamp - sessionStartedAt) / 1000)}s`;
+      seg.textContent = cur.label.length > 7 ? emojiForExpression(cur.label) : "";
+      bar.appendChild(seg);
+    }
+    row.appendChild(bar);
+    wrap.appendChild(row);
+  }
+  return wrap;
+}
+
+function buildHeatChart(events: SessionEvent[], sessionStartedAt: number): HTMLElement | null {
+  if (events.length === 0) return null;
+  const bySpeaker = new Map<number, SessionEvent[]>();
+  for (const e of events) bySpeaker.set(e.speakerId, [...(bySpeaker.get(e.speakerId) ?? []), e]);
+  const wrap = document.createElement("div");
+  wrap.className = "chart-wrap";
+  // insights
+  const counts = new Map<string, number>();
+  for (const e of events) counts.set(e.label, (counts.get(e.label) ?? 0) + 1);
+  const dominant = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  const switches = events.length;
+  const insights = document.createElement("div");
+  insights.style.cssText = "display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; font-size:11px; color:var(--text-muted);";
+  if (dominant) {
+    const c = document.createElement("span");
+    c.style.cssText = "padding:3px 8px; border-radius:20px; background:var(--surface-raised); border:1px solid var(--border);";
+    c.textContent = `Dominant: ${dominant[0]} ${Math.round((dominant[1] / events.length) * 100)}%`;
+    insights.appendChild(c);
+  }
+  const sw = document.createElement("span");
+  sw.style.cssText = "padding:3px 8px; border-radius:20px; background:var(--surface-raised); border:1px solid var(--border);";
+  sw.textContent = `${switches} switches`;
+  insights.appendChild(sw);
+  wrap.appendChild(insights);
+  // heat rows
+  for (const [speakerId, list] of [...bySpeaker.entries()].sort((a, b) => a[0] - b[0])) {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex; align-items:center; gap:8px; margin-bottom:6px;";
+    const lab = document.createElement("span");
+    lab.style.cssText = `font-size:11px; color:var(--text-muted); min-width:42px; display:flex; align-items:center; gap:4px;`;
+    const dot = document.createElement("span");
+    dot.style.cssText = `width:7px; height:7px; border-radius:50%; background:${colorForId(speakerId)};`;
+    lab.appendChild(dot);
+    lab.appendChild(document.createTextNode(`#${speakerId}`));
+    row.appendChild(lab);
+    const strip = document.createElement("div");
+    strip.style.cssText = "flex:1; height:18px; display:flex; border-radius:4px; overflow:hidden; border:1px solid var(--border);";
+    const sorted = [...list].sort((a, b) => a.timestamp - b.timestamp);
+    for (const e of sorted) {
+      const seg = document.createElement("div");
+      const w = `${100 / Math.max(1, sorted.length)}%`;
+      seg.style.cssText = `width:${w}; background:${EMOTION_COLOR[e.label] ?? "#888"}; opacity:${0.45 + e.confidence * 0.55};`;
+      seg.title = `${e.label} ${Math.round(e.confidence * 100)}% @ +${Math.round((e.timestamp - sessionStartedAt) / 1000)}s`;
+      strip.appendChild(seg);
+    }
+    row.appendChild(strip);
+    wrap.appendChild(row);
+  }
+  // keep original stepped svg as mini overview underneath
+  const mini = buildSteppedChart(events, sessionStartedAt);
+  if (mini) {
+    mini.style.opacity = "0.55";
+    mini.style.marginTop = "8px";
+    wrap.appendChild(mini);
+  }
   return wrap;
 }
 
@@ -297,6 +459,8 @@ function renderSession(session: SessionSummary, onDeleted: () => void): HTMLElem
   eventsContainer.className = "events";
   wrapper.appendChild(eventsContainer);
 
+  // cache for chart style switching without re-fetch
+  const globalCache = ((window as unknown as { __historyCache?: Map<string, { events: SessionEvent[]; session: SessionSummary }> }).__historyCache ??= new Map());
   let loaded = false;
   toggle.addEventListener("click", () => {
     const isOpen = eventsContainer.classList.toggle("open");
@@ -305,10 +469,15 @@ function renderSession(session: SessionSummary, onDeleted: () => void): HTMLElem
     if (isOpen && !loaded) {
       loaded = true;
       void getSessionEvents(session.id).then((events) => {
+        globalCache.set(session.id, { events, session });
         const summary = buildSummaryChips(events);
         if (summary) eventsContainer.appendChild(summary);
-        const chart = buildChart(events, session.startedAt);
-        if (chart) eventsContainer.appendChild(chart);
+        const chart = buildChart(events, session.startedAt, session);
+        if (chart) {
+          chart.setAttribute("data-session-id", session.id);
+          chart.setAttribute("data-started-at", String(session.startedAt));
+          eventsContainer.appendChild(chart);
+        }
         eventsContainer.appendChild(buildTimeline(events, session.startedAt));
       });
     }

@@ -362,6 +362,13 @@
           <span id="session-count"></span>
         </div>
         <div class="export-actions">
+          <label for="chart-style" style="font-size:12px; color:var(--text-muted); display:flex; align-items:center; gap:6px;">Chart
+          <select id="chart-style" class="export-btn" style="padding:6px 8px; font-size:12px;">
+            <option value="river">River</option>
+            <option value="stepped">Stepped</option>
+            <option value="heat">Heat + insights</option>
+          </select>
+          </label>
           <button id="export-json" class="export-btn" type="button">Export JSON</button>
           <button id="export-csv" class="export-btn" type="button">Export CSV</button>
         </div>

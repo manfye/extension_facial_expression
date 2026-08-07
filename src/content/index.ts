@@ -10,8 +10,10 @@ import {
 } from "../lib/settings";
 
 const OVERLAY_ID = "facial-expression-overlay-canvas";
-// How long the "just changed" pulse animation plays after a face's label changes.
 const PULSE_DURATION_MS = 550;
+const FADE_DURATION_MS = 380;
+const TEAR_SPAWN_MS = 420;
+const STEAM_SPAWN_MS = 380;
 
 let overlayStyle: OverlayStyle = "label";
 let devMode = false;
@@ -26,6 +28,32 @@ interface FaceAnimState {
 }
 const faceAnimState = new Map<number, FaceAnimState>();
 let pulseRafHandle: number | null = null;
+const fadingFaces = new Map<number, { face: FaceExpression; disappearedAt: number }>();
+interface Particle {
+  x: number;
+  y: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  ax?: number;
+  ay?: number;
+  fall?: number;
+}
+const tearParticles = new Map<number, Particle[]>();
+const steamParticles = new Map<number, Particle[]>();
+const sparkleParticles = new Map<number, Particle[]>();
+const sweatParticles = new Map<number, Particle[]>();
+const disgustParticles = new Map<number, Particle[]>();
+const starParticles = new Map<number, Particle[]>();
+const neutralParticles = new Map<number, Particle[]>();
+const lastTearSpawn = new Map<number, number>();
+const lastSteamSpawn = new Map<number, number>();
+const lastSparkleSpawn = new Map<number, number>();
+const lastSweatSpawn = new Map<number, number>();
+const lastDisgustSpawn = new Map<number, number>();
+const lastStarSpawn = new Map<number, number>();
+const lastNeutralSpawn = new Map<number, number>();
 
 function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
@@ -82,11 +110,61 @@ onOverlayStyleChange((style) => {
 
 void getDevMode().then((enabled) => {
   devMode = enabled;
+  if (!enabled) document.getElementById("countenance-debug-preview")?.remove();
 });
 onDevModeChange((enabled) => {
   devMode = enabled;
+  if (!enabled) document.getElementById("countenance-debug-preview")?.remove();
   drawFaces(lastFaces);
 });
+
+const DEBUG_PREVIEW_ID = "countenance-debug-preview";
+function updateDebugPreview(dataUrl: string, label: string): void {
+  if (!devMode) return;
+  let wrap = document.getElementById(DEBUG_PREVIEW_ID) as HTMLDivElement | null;
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.id = DEBUG_PREVIEW_ID;
+    Object.assign(wrap.style, {
+      position: "fixed",
+      bottom: "12px",
+      left: "12px",
+      width: "112px",
+      height: "112px",
+      border: "2px solid white",
+      borderRadius: "8px",
+      overflow: "hidden",
+      zIndex: "2147483647",
+      background: "black",
+      pointerEvents: "none",
+      boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
+    } as Partial<CSSStyleDeclaration>);
+    const img = document.createElement("img");
+    img.id = `${DEBUG_PREVIEW_ID}-img`;
+    Object.assign(img.style, { width: "100%", height: "100%", objectFit: "cover", display: "block" } as Partial<CSSStyleDeclaration>);
+    const lab = document.createElement("div");
+    lab.id = `${DEBUG_PREVIEW_ID}-label`;
+    Object.assign(lab.style, {
+      position: "absolute",
+      bottom: "0",
+      left: "0",
+      right: "0",
+      background: "rgba(0,0,0,0.65)",
+      color: "white",
+      font: "10px system-ui, sans-serif",
+      textAlign: "center",
+      padding: "2px 0",
+    } as Partial<CSSStyleDeclaration>);
+    wrap.appendChild(img);
+    wrap.appendChild(lab);
+    document.documentElement.appendChild(wrap);
+  }
+  const img = document.getElementById(`${DEBUG_PREVIEW_ID}-img`) as HTMLImageElement | null;
+  const lab = document.getElementById(`${DEBUG_PREVIEW_ID}-label`) as HTMLDivElement | null;
+  if (img) img.src = dataUrl;
+  if (lab) lab.textContent = `112→${label}`;
+  wrap.style.display = "block";
+}
 
 function getOverlayCanvas(): HTMLCanvasElement {
   let canvas = document.getElementById(OVERLAY_ID) as HTMLCanvasElement | null;
@@ -192,91 +270,476 @@ function drawEmojiStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rec
   ctx.restore();
 }
 
-function getVideoContentRect(): DOMRect | null {
-  const videos = Array.from(document.querySelectorAll("video")) as HTMLVideoElement[];
-  if (videos.length === 0) return null;
-  let best: HTMLVideoElement | null = null;
-  let bestArea = 0;
-  for (const v of videos) {
-    const rect = v.getBoundingClientRect();
-    const area = rect.width * rect.height;
-    const visible = rect.width > 80 && rect.height > 80 && v.readyState >= 2 && rect.top < window.innerHeight && rect.bottom > 0;
-    if (visible && area > bestArea) {
-      bestArea = area;
-      best = v;
-    }
+function drawTearShape(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, alpha: number): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = "#5ab0ff";
+  ctx.strokeStyle = "rgba(90,176,255,0.9)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x, y - size * 0.6);
+  ctx.bezierCurveTo(x + size * 0.5, y - size * 0.2, x + size * 0.4, y + size * 0.7, x, y + size);
+  ctx.bezierCurveTo(x - size * 0.4, y + size * 0.7, x - size * 0.5, y - size * 0.2, x, y - size * 0.6);
+  ctx.closePath();
+  ctx.fill();
+  // highlight
+  ctx.fillStyle = "rgba(255,255,255,0.7)";
+  ctx.beginPath();
+  ctx.ellipse(x - size * 0.18, y - size * 0.1, size * 0.12, size * 0.18, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSteamPuff(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, alpha: number): void {
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.85;
+  ctx.fillStyle = "#e8e8e8";
+  ctx.strokeStyle = "rgba(200,200,200,0.6)";
+  ctx.lineWidth = 1;
+  const r = size * 0.5;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.9, 0, Math.PI * 2);
+  ctx.arc(x - r * 0.6, y + r * 0.3, r * 0.7, 0, Math.PI * 2);
+  ctx.arc(x + r * 0.6, y + r * 0.3, r * 0.7, 0, Math.PI * 2);
+  ctx.arc(x, y - r * 0.5, r * 0.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSparkle(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, alpha: number, rotation: number): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(x, y);
+  ctx.rotate(rotation);
+  ctx.fillStyle = "#ffdd33";
+  ctx.strokeStyle = "#ffcc00";
+  ctx.lineWidth = 1;
+  // 4-point star
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const r = i % 2 === 0 ? size * 0.5 : size * 0.22;
+    const a = (i * Math.PI) / 4;
+    ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
   }
-  if (!best) return null;
-  const rect = best.getBoundingClientRect();
-  const vw = best.videoWidth;
-  const vh = best.videoHeight;
-  if (!vw || !vh) return rect;
-  const videoRatio = vw / vh;
-  const rectRatio = rect.width / rect.height;
-  let contentWidth: number, contentHeight: number, contentLeft: number, contentTop: number;
-  if (videoRatio > rectRatio) {
-    contentWidth = rect.width;
-    contentHeight = rect.width / videoRatio;
-    contentLeft = rect.left;
-    contentTop = rect.top + (rect.height - contentHeight) / 2;
-  } else {
-    contentWidth = rect.height * videoRatio;
-    contentHeight = rect.height;
-    contentLeft = rect.left + (rect.width - contentWidth) / 2;
-    contentTop = rect.top;
-  }
-  return new DOMRect(contentLeft, contentTop, contentWidth, contentHeight);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSweatDrop(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, alpha: number): void {
+  // similar to tear but lighter and with different highlight
+  drawTearShape(ctx, x, y, size, alpha * 0.9);
+}
+
+function drawDisgustPuff(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, alpha: number): void {
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.8;
+  ctx.fillStyle = "#7ac47a";
+  const r = size * 0.5;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.85, 0, Math.PI * 2);
+  ctx.arc(x - r * 0.5, y + r * 0.2, r * 0.65, 0, Math.PI * 2);
+  ctx.arc(x + r * 0.5, y + r * 0.2, r * 0.65, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 // Dev-mode visualization of YuNet's raw 5-point output (eyes, nose, mouth corners) —
-function drawKeypoints(ctx: CanvasRenderingContext2D, face: FaceExpression, videoRect: DOMRect | null): void {
+function drawKeypoints(ctx: CanvasRenderingContext2D, face: FaceExpression): void {
   ctx.fillStyle = colorForId(face.id);
-  const base = videoRect ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
   for (const point of face.keypoints) {
     ctx.beginPath();
-    ctx.arc(base.x + point.x * base.width, base.y + point.y * base.height, 3, 0, Math.PI * 2);
+    ctx.arc(point.x * window.innerWidth, point.y * window.innerHeight, 3, 0, Math.PI * 2);
     ctx.fill();
   }
 }
 
 function drawFaces(faces: FaceExpression[]): void {
+  const now = performance.now();
+  const incomingIds = new Set(faces.map((f) => f.id));
+  for (const prev of lastFaces) {
+    if (!incomingIds.has(prev.id) && !fadingFaces.has(prev.id)) {
+      fadingFaces.set(prev.id, { face: prev, disappearedAt: now });
+    }
+  }
+  for (const id of [...fadingFaces.keys()]) {
+    if (incomingIds.has(id)) fadingFaces.delete(id);
+  }
   lastFaces = faces;
+
   const canvas = getOverlayCanvas();
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
   const anyPulseActive = updateAnimState(faces);
+  const reduceMotion = prefersReducedMotion();
 
   const dpr = window.devicePixelRatio || 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
-  const videoRect = getVideoContentRect();
-  const base = videoRect ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
-
-  for (const face of faces) {
-    const rect = new DOMRect(
-      base.x + face.box.x * base.width,
-      base.y + face.box.y * base.height,
-      face.box.width * base.width,
-      face.box.height * base.height,
-    );
-    const pulse = pulseFor(face.id);
-
-    if (overlayStyle === "emoji") {
+  const drawFaceWithAlpha = (face: FaceExpression, rect: DOMRect, alpha: number, pulse: number): void => {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (overlayStyle === "animated") {
+      // No box/label in animated — only particles below
+    } else if (overlayStyle === "emoji") {
       drawEmojiStyle(ctx, face, rect, pulse);
     } else {
       drawLabelStyle(ctx, face, rect, pulse);
     }
+    ctx.restore();
+    if (devMode) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      drawKeypoints(ctx, face);
+      ctx.restore();
+    }
+    // Expression extras — only in animated mode, respects reduced motion
+    if (!reduceMotion && overlayStyle === "animated") {
+      // --- sad: sticky tears that cling to cheek and slide with face ---
+      if (face.label === "sad") {
+        let list = tearParticles.get(face.id) ?? [];
+        const lastSpawn = lastTearSpawn.get(face.id) ?? 0;
+        if (now - lastSpawn > TEAR_SPAWN_MS) {
+          const side = (list.length % 2 === 0 ? -1 : 1) as number;
+          const ax = 0.32 + side * 0.12;
+          const ay = 0.38;
+          const p: Particle = { x: 0, y: 0, vy: 0.32 + Math.random() * 0.18, life: 1, maxLife: 1, size: Math.max(6, rect.width * 0.085), ax, ay, fall: 0 };
+          p.x = rect.x + ax * rect.width;
+          p.y = rect.y + ay * rect.height;
+          list.push(p);
+          lastTearSpawn.set(face.id, now);
+          tearParticles.set(face.id, list);
+        }
+        list = tearParticles.get(face.id) ?? [];
+        const next: Particle[] = [];
+        for (const p of list) {
+          const ax = p.ax ?? 0.32;
+          const ay = p.ay ?? 0.38;
+          p.fall = (p.fall ?? 0) + p.vy * 0.9;
+          p.vy += 0.018;
+          p.life -= 0.011;
+          // sticky: recompute absolute from current face rect + fall
+          p.x = rect.x + ax * rect.width + Math.sin(now * 0.004 + ax * 10) * 0.4;
+          p.y = rect.y + ay * rect.height + (p.fall ?? 0);
+          if (p.life > 0 && p.y < rect.y + rect.height + 16) {
+            const a = p.life * alpha;
+            // slight stretch as it falls
+            drawTearShape(ctx, p.x, p.y, p.size, a);
+            next.push(p);
+          }
+        }
+        tearParticles.set(face.id, next);
+      } else {
+        tearParticles.delete(face.id);
+        lastTearSpawn.delete(face.id);
+      }
+      // --- angry: rising steam ---
+      if (face.label === "angry") {
+        const list = steamParticles.get(face.id) ?? [];
+        const lastSpawn = lastSteamSpawn.get(face.id) ?? 0;
+        if (now - lastSpawn > STEAM_SPAWN_MS) {
+          for (let i = 0; i < 2; i++) {
+            const x = rect.x + rect.width * (0.22 + i * 0.56);
+            const y = rect.y - 6;
+            list.push({ x, y, vy: -0.9 - Math.random() * 0.5, life: 1, maxLife: 1, size: Math.max(10, rect.width * 0.18) });
+          }
+          lastSteamSpawn.set(face.id, now);
+          steamParticles.set(face.id, list);
+        }
+        const next: Particle[] = [];
+        for (const p of list) {
+          p.y += p.vy;
+          p.x += (Math.random() - 0.5) * 0.7;
+          p.vy -= 0.02;
+          p.life -= 0.018;
+          p.size *= 1.006;
+          if (p.life > 0) {
+            const a = p.life * alpha * 0.9;
+            drawSteamPuff(ctx, p.x, p.y, p.size, a);
+            next.push(p);
+          }
+        }
+        steamParticles.set(face.id, next);
+      } else {
+        steamParticles.delete(face.id);
+        lastSteamSpawn.delete(face.id);
+      }
+      // --- happy: confetti clearly ABOVE head, more obvious ---
+      if (face.label === "happy") {
+        const list = sparkleParticles.get(face.id) ?? [];
+        const lastSpawn = lastSparkleSpawn.get(face.id) ?? 0;
+        if (now - lastSpawn > 240) {
+          for (let i = 0; i < 5; i++) {
+            const spread = (i / 5 - 0.5) * rect.width * 1.1;
+            const x = rect.x + rect.width / 2 + spread + (Math.random() - 0.5) * rect.width * 0.15;
+            const y = rect.y - rect.height * 0.12 - Math.random() * rect.height * 0.18;
+            const colors = ["#ffdd33", "#ff4d6d", "#4ecdc4", "#a78bfa", "#34d399"];
+            const p: Particle = { x, y, vy: -0.9 - Math.random() * 0.9, life: 1, maxLife: 1, size: 7 + Math.random() * 7.5 } as Particle & { color?: string; rot?: number; vx?: number };
+            (p as unknown as { color: string }).color = colors[i % colors.length]!;
+            (p as unknown as { rot: number }).rot = Math.random() * Math.PI * 2;
+            (p as unknown as { vx: number }).vx = (Math.random() - 0.5) * 1.2;
+            list.push(p);
+          }
+          lastSparkleSpawn.set(face.id, now);
+          sparkleParticles.set(face.id, list);
+        }
+        const next: Particle[] = [];
+        for (const p of list) {
+          const vx = (p as unknown as { vx: number }).vx ?? 0;
+          p.x += vx;
+          p.y += p.vy;
+          p.vy += 0.06;
+          p.life -= 0.016;
+          (p as unknown as { rot: number }).rot = ((p as unknown as { rot: number }).rot ?? 0) + 0.18;
+          if (p.life > 0) {
+            const col = (p as unknown as { color: string }).color ?? "#ffdd33";
+            const a = p.life * alpha;
+            // confetti rectangle
+            ctx.save();
+            ctx.globalAlpha = a;
+            ctx.translate(p.x, p.y);
+            ctx.rotate((p as unknown as { rot: number }).rot ?? 0);
+            ctx.fillStyle = col;
+            ctx.shadowColor = col;
+            ctx.shadowBlur = 6;
+            ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size * 0.7);
+            ctx.restore();
+            // sparkle overlay
+            drawSparkle(ctx, p.x, p.y, p.size * 0.5, a * 0.9, p.life * 9);
+            next.push(p);
+          }
+        }
+        sparkleParticles.set(face.id, next);
+      } else {
+        sparkleParticles.delete(face.id);
+        lastSparkleSpawn.delete(face.id);
+      }
+      // --- fearful: sweat shower + shake outline (more fun) ---
+      if (face.label === "fearful") {
+        const list = sweatParticles.get(face.id) ?? [];
+        const lastSpawn = lastSweatSpawn.get(face.id) ?? 0;
+        if (now - lastSpawn > 380) {
+          const x = rect.x + rect.width * 0.75;
+          const y = rect.y + rect.height * 0.22;
+          list.push({ x, y, vy: rect.height * 0.0025, life: 1, maxLife: 1, size: Math.max(6, rect.width * 0.075) });
+          if (Math.random() > 0.6) {
+            list.push({ x: rect.x + rect.width * 0.28, y: rect.y + rect.height * 0.3, vy: rect.height * 0.002, life: 1, maxLife: 1, size: Math.max(5, rect.width * 0.06) });
+          }
+          lastSweatSpawn.set(face.id, now);
+          sweatParticles.set(face.id, list);
+        }
+        const next: Particle[] = [];
+        const shakeX = Math.sin(now * 0.03) * rect.width * 0.015;
+        const shakeY = Math.cos(now * 0.04) * rect.height * 0.008;
+        for (const p of list) {
+          p.y += p.vy * 16;
+          p.x += shakeX * 0.3;
+          p.vy += 0.14;
+          p.life -= 0.013;
+          if (p.life > 0 && p.y < rect.y + rect.height + 12) {
+            drawSweatDrop(ctx, p.x + shakeX, p.y + shakeY, p.size, p.life * alpha);
+            next.push(p);
+          }
+        }
+        sweatParticles.set(face.id, next);
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.35;
+        ctx.strokeStyle = "#88c0ff";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(rect.x + shakeX, rect.y + shakeY, rect.width, rect.height);
+        ctx.restore();
+      } else {
+        sweatParticles.delete(face.id);
+        lastSweatSpawn.delete(face.id);
+      }
+      // --- disgust: green puff near mouth ---
+      if (face.label === "disgust") {
+        const list = disgustParticles.get(face.id) ?? [];
+        const lastSpawn = lastDisgustSpawn.get(face.id) ?? 0;
+        if (now - lastSpawn > 350) {
+          const x = rect.x + rect.width * 0.5;
+          const y = rect.y + rect.height * 0.88;
+          list.push({ x: x - 10, y, vy: -0.8 - Math.random() * 0.5, life: 1, maxLife: 1, size: Math.max(9, rect.width * 0.17) });
+          list.push({ x: x + 10, y: y + 4, vy: -0.7 - Math.random() * 0.4, life: 1, maxLife: 1, size: Math.max(7, rect.width * 0.13) });
+          lastDisgustSpawn.set(face.id, now);
+          disgustParticles.set(face.id, list);
+        }
+        const next: Particle[] = [];
+        for (const p of list) {
+          p.y += p.vy;
+          p.x += Math.sin(now * 0.01 + p.x) * 0.6;
+          p.vy -= 0.01;
+          p.life -= 0.019;
+          p.size *= 1.007;
+          if (p.life > 0) {
+            drawDisgustPuff(ctx, p.x, p.y, p.size, p.life * alpha);
+            ctx.save();
+            ctx.globalAlpha = p.life * alpha * 0.5;
+            ctx.strokeStyle = "#6a9e6a";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(p.x - 6, p.y - 4);
+            ctx.quadraticCurveTo(p.x, p.y - 10, p.x + 6, p.y - 3);
+            ctx.stroke();
+            ctx.restore();
+            next.push(p);
+          }
+        }
+        disgustParticles.set(face.id, next);
+      } else {
+        disgustParticles.delete(face.id);
+        lastDisgustSpawn.delete(face.id);
+      }
+      // --- surprised: BIG burst clearly ABOVE head ---
+      if (face.label === "surprised") {
+        const list = starParticles.get(face.id) ?? [];
+        const lastSpawn = lastStarSpawn.get(face.id) ?? 0;
+        // burst every 600ms while surprised holds
+        if (now - lastSpawn > 600 && list.length === 0) {
+          const cx = rect.x + rect.width / 2;
+          const cy = rect.y - rect.height * 0.22; // well above forehead, not on eye
+          for (let i = 0; i < 9; i++) {
+            const angle = (i / 9) * Math.PI * 2 + Math.random() * 0.2;
+            const dist = rect.width * 0.55;
+            list.push({ x: cx + Math.cos(angle) * dist * 0.45, y: cy + Math.sin(angle) * dist * 0.28, vy: -0.6 - Math.random() * 0.9, life: 1, maxLife: 1, size: 9 + Math.random() * 6 } as unknown as Particle);
+            (list[list.length - 1] as unknown as { vx: number }).vx = Math.cos(angle) * 1.6;
+          }
+          // center "!"
+          list.push({ x: cx, y: cy - 4, vy: -0.4, life: 1, maxLife: 1, size: rect.width * 0.32 } as Particle);
+          lastStarSpawn.set(face.id, now);
+          starParticles.set(face.id, list);
+        }
+        const next: Particle[] = [];
+        for (const p of list) {
+          const vx = (p as unknown as { vx: number }).vx ?? 0;
+          p.x += vx;
+          p.y += p.vy;
+          p.vy += 0.07;
+          p.life -= 0.022;
+          if (p.life > 0) {
+            if (p.size > rect.width * 0.18) {
+              ctx.save();
+              ctx.globalAlpha = p.life * alpha;
+              ctx.fillStyle = "#ff3b30";
+              ctx.strokeStyle = "white";
+              ctx.lineWidth = 2;
+              ctx.font = `900 ${p.size}px system-ui`;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.strokeText("!", p.x, p.y);
+              ctx.fillText("!", p.x, p.y);
+              ctx.restore();
+            } else {
+              drawSparkle(ctx, p.x, p.y, p.size, p.life * alpha, p.life * 6 + (p.x % 4));
+            }
+            next.push(p);
+          }
+        }
+        starParticles.set(face.id, next);
+        if (next.length === 0) lastStarSpawn.delete(face.id);
+      } else {
+        starParticles.delete(face.id);
+        lastStarSpawn.delete(face.id);
+      }
+      // neutral: very subtle breathing dot (toned down)
+      if (face.label === "neutral") {
+        const list = neutralParticles.get(face.id) ?? [];
+        const lastSpawn = lastNeutralSpawn.get(face.id) ?? 0;
+        if (now - lastSpawn > 1400) {
+          const x = rect.x + rect.width * 0.5;
+          const y = rect.y + rect.height * 0.62;
+          list.push({ x, y, vy: -0.22 - Math.random() * 0.15, life: 1, maxLife: 1, size: 1.6 + Math.random() * 1.4 });
+          lastNeutralSpawn.set(face.id, now);
+          neutralParticles.set(face.id, list);
+        }
+        const next: Particle[] = [];
+        for (const p of list) {
+          p.y += p.vy;
+          p.life -= 0.012;
+          if (p.life > 0) {
+            ctx.save();
+            ctx.globalAlpha = p.life * alpha * 0.32;
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+            next.push(p);
+          }
+        }
+        neutralParticles.set(face.id, next);
+      } else {
+        neutralParticles.delete(face.id);
+        lastNeutralSpawn.delete(face.id);
+      }
+      if (face.label === "uncertain") {
+        // no particles for uncertain in this build
+      }
+    } else {
+      // not animated — clear all particles
+      tearParticles.delete(face.id);
+      steamParticles.delete(face.id);
+      sparkleParticles.delete(face.id);
+      sweatParticles.delete(face.id);
+      disgustParticles.delete(face.id);
+      starParticles.delete(face.id);
+      neutralParticles.delete(face.id);
+      lastNeutralSpawn.delete(face.id);
+    }
+  };
 
-    if (devMode) drawKeypoints(ctx, face, videoRect);
+  for (const face of faces) {
+    const rect = new DOMRect(
+      face.box.x * window.innerWidth,
+      face.box.y * window.innerHeight,
+      face.box.width * window.innerWidth,
+      face.box.height * window.innerHeight,
+    );
+    const pulse = pulseFor(face.id);
+    drawFaceWithAlpha(face, rect, 1, pulse);
+  }
+  // Fading ghost boxes
+  let hasFading = false;
+  for (const [id, entry] of fadingFaces) {
+    const elapsed = now - entry.disappearedAt;
+    const t = elapsed / FADE_DURATION_MS;
+    if (t >= 1) {
+      fadingFaces.delete(id);
+      tearParticles.delete(id);
+      steamParticles.delete(id);
+      sparkleParticles.delete(id);
+      sweatParticles.delete(id);
+      disgustParticles.delete(id);
+      starParticles.delete(id);
+      neutralParticles.delete(id);
+      lastNeutralSpawn.delete(id);
+      continue;
+    }
+    hasFading = true;
+    const alpha = 1 - t;
+    const eased = 1 - Math.pow(t, 2);
+    const rect = new DOMRect(
+      entry.face.box.x * window.innerWidth,
+      entry.face.box.y * window.innerHeight,
+      entry.face.box.width * window.innerWidth,
+      entry.face.box.height * window.innerHeight,
+    );
+    // shrink slightly while fading
+    const cx = rect.x + rect.width / 2;
+    const cy = rect.y + rect.height / 2;
+    const scale = 0.92 + eased * 0.08;
+    const fadedRect = new DOMRect(cx - (rect.width * scale) / 2, cy - (rect.height * scale) / 2, rect.width * scale, rect.height * scale);
+    drawFaceWithAlpha(entry.face, fadedRect, alpha * 0.9, 0);
   }
 
-  // Detection ticks land every ~200ms, too coarse for a smooth ~550ms pulse — so while
-  // any face is still mid-pulse, keep redrawing on animation frames using the same
-  // (unchanged) face data purely to advance the animation, and stop once it settles
-  // rather than running a redraw loop forever.
-  if (anyPulseActive && pulseRafHandle === null) {
+  const hasParticles = [...tearParticles.values(), ...steamParticles.values(), ...sparkleParticles.values(), ...sweatParticles.values(), ...disgustParticles.values(), ...starParticles.values(), ...neutralParticles.values()].some((arr) => arr.length > 0);
+  // Detection ticks land every ~200ms, too coarse for a smooth ~550ms pulse/380ms fade
+  // or particle fall — so while any animation is active, keep redrawing on rAF
+  if ((anyPulseActive || hasFading || hasParticles) && pulseRafHandle === null) {
     pulseRafHandle = requestAnimationFrame(() => {
       pulseRafHandle = null;
       drawFaces(lastFaces);
@@ -287,6 +750,8 @@ function drawFaces(faces: FaceExpression[]): void {
 chrome.runtime.onMessage.addListener((message: ExtensionMessage) => {
   if (message.type === "expression-results") {
     drawFaces(message.faces);
+  } else if (message.type === "debug-classifier-image") {
+    updateDebugPreview(message.dataUrl, message.label);
   } else if (message.type === "stop-detection") {
     lastFaces = [];
     faceAnimState.clear();
@@ -295,6 +760,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage) => {
       pulseRafHandle = null;
     }
     document.getElementById(OVERLAY_ID)?.remove();
+    document.getElementById(DEBUG_PREVIEW_ID)?.remove();
   }
   return false;
 });

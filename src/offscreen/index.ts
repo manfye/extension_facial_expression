@@ -1,8 +1,10 @@
 import { classifyExpression, getInferenceBackend, warmupExpressionModel } from "../lib/expression-model";
 import { detectFaces, warmupFaceDetector } from "../lib/face-detector-model";
 import { FaceTracker, type RawDetection } from "../lib/face-tracker";
+import { getFaceEmbedding } from "../lib/face-id-model";
 import type { ExtensionMessage, FaceExpression } from "../lib/messaging";
 import type { SessionEvent } from "../lib/session";
+import { getDevMode, onDevModeChange } from "../lib/settings";
 
 const DETECT_INTERVAL_MS = 200;
 const BATTERY_SAVER_INTERVAL_MS = 500;
@@ -53,12 +55,19 @@ interface ClassificationCacheEntry {
 }
 
 let classificationCache: ClassificationCacheEntry[] = [];
-// Tracks the last label logged per speakerId (FaceTracker track id) for the current
-// session, so we log expression *changes* (including first sighting) rather than
-// writing to storage every tick — reset whenever a new session starts.
 let lastLoggedLabelBySpeaker = new Map<number, string>();
+let devModeEnabled = false;
+// chrome.storage is undefined in offscreen (see CLAUDE.md) — guard so warmup doesn't throw
+try {
+  void getDevMode()
+    .then((v) => (devModeEnabled = v))
+    .catch(() => {});
+  onDevModeChange((v) => (devModeEnabled = v));
+} catch (_e) {
+  void _e;
+}
 
-async function startCapture(tabId: number, streamId: string, sessionId: string, threshold: number, batterySaver: boolean, captureSource: "tab" | "desktop" = "tab"): Promise<void> {
+async function startCapture(tabId: number, streamId: string, sessionId: string, threshold: number, batterySaver: boolean, captureSource: "tab" | "desktop" = "tab", devMode = false): Promise<void> {
   stopCapture();
 
   const mandatory = captureSource === "desktop"
@@ -78,6 +87,7 @@ async function startCapture(tabId: number, streamId: string, sessionId: string, 
   currentSessionId = sessionId;
   confidenceThreshold = threshold;
   batterySaverEnabled = batterySaver;
+  devModeEnabled = devMode;
   detectionIntervalMs = batterySaver ? BATTERY_SAVER_INTERVAL_MS : DETECT_INTERVAL_MS;
   tracker = new FaceTracker();
   classificationCache = [];
@@ -165,11 +175,16 @@ function runDetectionLoop(): void {
               return { box: currentBox, label: cached.label, confidence: cached.confidence, keypoints: detection.keypoints };
             }
 
-            const { label, confidence } = await classifyExpression(
+            const shouldSendDebug = devModeEnabled && claimedCacheEntries.size === 0 && currentTabId !== null;
+            const { label, confidence, debugDataUrl } = await classifyExpression(
               video,
               { x: currentBox.x * video.videoWidth, y: currentBox.y * video.videoHeight, width: currentBox.width * video.videoWidth, height: currentBox.height * video.videoHeight },
               detection.keypoints,
+              shouldSendDebug,
             );
+            if (debugDataUrl && shouldSendDebug && currentTabId !== null) {
+              void chrome.runtime.sendMessage({ type: "debug-classifier-image", tabId: currentTabId, dataUrl: debugDataUrl, label } as ExtensionMessage);
+            }
 
             // Softmax confidence is noisy frame-to-frame. Smooth it over refreshes
             // so one dark/blurred frame does not immediately turn a stable result
@@ -214,6 +229,39 @@ function runDetectionLoop(): void {
         calibrationDone = true;
       }
 
+      // On-demand SFace re-ID: only when IoU is ambiguous (reappearance after gap), not every frame
+      if (tracker.hasRecentlyLost && !batterySaverEnabled && raw.length > 0) {
+        const memOk = (navigator as unknown as { deviceMemory?: number }).deviceMemory === undefined || (navigator as unknown as { deviceMemory: number }).deviceMemory >= 4;
+        if (memOk) {
+          // Access private tracks for IoU check — avoid extra embedding when clearly same face
+          const existingTracks = (tracker as unknown as { tracks: { box: { x: number; y: number; width: number; height: number } }[] }).tracks;
+          await Promise.all(
+            raw.map(async (r) => {
+              let bestIoU = 0;
+              for (const t of existingTracks) {
+                const x1 = Math.max(t.box.x, r.box.x);
+                const y1 = Math.max(t.box.y, r.box.y);
+                const x2 = Math.min(t.box.x + t.box.width, r.box.x + r.box.width);
+                const y2 = Math.min(t.box.y + t.box.height, r.box.y + r.box.height);
+                const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+                const union = t.box.width * t.box.height + r.box.width * r.box.height - inter;
+                const iu = union > 0 ? inter / union : 0;
+                if (iu > bestIoU) bestIoU = iu;
+              }
+              const isReappearCandidate = bestIoU < 0.5;
+              if (isReappearCandidate) {
+                const emb = await getFaceEmbedding(
+                  video,
+                  { x: r.box.x * video.videoWidth, y: r.box.y * video.videoHeight, width: r.box.width * video.videoWidth, height: r.box.height * video.videoHeight },
+                  r.keypoints,
+                );
+                if (emb) r.embedding = emb;
+              }
+            }),
+          );
+        }
+      }
+
       // Smooths box jitter and debounces label flicker across frames — see face-tracker.ts.
       const faces: FaceExpression[] = tracker.update(raw);
       // Adaptive interval: idle -> slow, 1 face -> fast, multi -> medium
@@ -256,8 +304,12 @@ function runDetectionLoop(): void {
 }
 
 chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendResponse) => {
+  if (message.type === "dev-mode-update") {
+    devModeEnabled = message.enabled;
+    return false;
+  }
   if (message.type === "start-capture") {
-    void startCapture(message.tabId, message.streamId, message.sessionId, message.confidenceThreshold, message.batterySaver, message.captureSource ?? "tab")
+    void startCapture(message.tabId, message.streamId, message.sessionId, message.confidenceThreshold, message.batterySaver, message.captureSource ?? "tab", message.devMode ?? false)
       .then(() => sendResponse({ type: "capture-ready", backend: getInferenceBackend() } satisfies ExtensionMessage))
       .catch((error) => {
         console.error("[capture] failed to initialize", error);
