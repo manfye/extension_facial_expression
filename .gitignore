@@ -7,4 +7,10 @@ dist_chrome
 *.zip
 countenance-*.zip
 /data
-/technical_writeup/video_for_gif
+/technical_writeup
+# ONNX models — fetched via curl per public/models/README.md (Apache-2.0, keep repo light)
+public/models/*.onnx
+public/models/*.onnx.data
+model_training/2026-08-08/model_checkpoint/
+model_training/2026-08-08/out/
+model_training/out/
