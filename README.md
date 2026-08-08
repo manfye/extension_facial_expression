@@ -2,7 +2,9 @@
 
 > **Read reactions, not just words.** Chrome extension (Manifest V3) that overlays live facial expressions on your video calls and interviews — 100% on-device ML, nothing leaves your browser.
 
-![Countenance demo](store-assets/screenshot-1.png)
+![Countenance demo](store-assets/demo.gif)
+
+> **8 faces, one tab, zero server** — `YuNet 640` finds every face, `MobileFaceNet + GRU32 6×7→6` labels them `neutral 52%` → `sad 93%` → `angry 48%` in one capture stream, each box its own `FaceTracker` id.
 
 **Live on any tab:** `chrome.tabCapture` → YuNet 640 face + 5-point → MobileFaceNet 112 (7 logits) → **temporal GRU32 sliding window `6×7→6` + EMA + 1200ms hold** → animated overlay (tears/steam/sparkles only in `animated` mode). `618 400`? No — `65.5% actor-independent` on CREMA-D 7,442 (78.4% on optimistic random).
 

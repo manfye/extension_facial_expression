@@ -7,3 +7,4 @@ dist_chrome
 *.zip
 countenance-*.zip
 /data
+/technical_writeup/video_for_gif

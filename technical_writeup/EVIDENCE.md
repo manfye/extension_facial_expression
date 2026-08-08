@@ -34,3 +34,4 @@ The public sequence model is a single `29,832`-byte ONNX file. The training chec
 - The current TypeScript crop fallback uses `25%` padding; the training notes recommend `35%` for deployment. These are not yet the same configuration.
 - `surprised` remains in base-model and compatibility maps, but current offscreen output normalizes it to `uncertain` and the temporal head emits six classes only.
 - The generated PNG is an artistic overview. Exact labels and tensors are represented by the SVG and tables in `README.md`.
+- The two reference-style infographic PNGs are the primary visuals; the earlier simple/cinematic PNGs remain as optional alternates and should not be read as literal UI captures or metric plots.

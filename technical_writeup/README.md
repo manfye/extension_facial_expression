@@ -2,9 +2,12 @@
 
 > Evidence-first architecture and experiment notes for the Countenance MV3 Chrome extension, inspected from the repository as of 2026-08-08.
 
-![Imagen-generated architecture and experiment overview](assets/countenance_imagen_architecture.png)
+These two Imagen-generated pages are the primary visual overview. They are intentionally illustrative; the exact contracts, measurements, and caveats below come from the checked-in source, evaluation artifacts, and model files. For a precise block diagram, see [`assets/architecture.svg`](assets/architecture.svg).
 
-The image above is an Imagen-generated visual summary. It is intentionally illustrative; the exact contracts, measurements, and caveats below come from the checked-in source, evaluation artifacts, and model files. For a precise block diagram, see [`assets/architecture.svg`](assets/architecture.svg).
+| Training the temporal head | Edge / on-device inference |
+| --- | --- |
+| ![Countenance training infographic](assets/countenance-training-temporal-head.png) | ![Countenance edge inference infographic](assets/countenance-edge-on-device.png) |
+| Real video → six frames → frozen MobileFaceNet → GRU32 → ONNX | Chrome tab capture → offscreen inference → tracker → overlay + local history |
 
 ## Executive summary
 
@@ -229,4 +232,3 @@ These are repository-grounded follow-ups, not assumed fixes:
 - Evaluation artifacts: `docs/evals/`
 - Privacy boundary: `PRIVACY.md`
 - Project contract and gotchas: `AGENTS.md`, `CLAUDE.md`
-
