@@ -1,0 +1,85 @@
+found 185 real CREMA videos in /tmp/crema-videos
+label distribution: Counter({'sad': 32, 'fearful': 32, 'happy': 32, 'angry': 32, 'disgust': 32, 'neutral': 25})
+augmented with 30 surprised -> X=(215, 6, 7) y=(215,)
+final balance: {'angry': 32, 'disgust': 32, 'fearful': 32, 'happy': 32, 'neutral': 25, 'sad': 32, 'surprised': 30}
+saved model_training/data/logits_6x7.npz 0.04 MB
+single-frame acc baseline: 0.842
+[train] torch not found — using numpy fallback (avg pool + linear 7->7), real training, no dummy
+[train] X=(215, 6, 7) y=(215,) (7 classes) numpy head
+epoch 1/30 loss=1.689 val_acc=0.977 lr=0.200
+epoch 2/30 loss=1.107 val_acc=1.000 lr=0.200
+epoch 3/30 loss=0.765 val_acc=1.000 lr=0.200
+epoch 4/30 loss=0.561 val_acc=1.000 lr=0.200
+epoch 5/30 loss=0.436 val_acc=1.000 lr=0.200
+epoch 6/30 loss=0.354 val_acc=1.000 lr=0.200
+epoch 7/30 loss=0.296 val_acc=1.000 lr=0.200
+epoch 8/30 loss=0.255 val_acc=1.000 lr=0.200
+epoch 9/30 loss=0.223 val_acc=1.000 lr=0.200
+epoch 10/30 loss=0.199 val_acc=1.000 lr=0.200
+epoch 11/30 loss=0.182 val_acc=1.000 lr=0.100
+epoch 12/30 loss=0.174 val_acc=1.000 lr=0.100
+epoch 13/30 loss=0.166 val_acc=1.000 lr=0.100
+epoch 14/30 loss=0.159 val_acc=1.000 lr=0.100
+epoch 15/30 loss=0.152 val_acc=1.000 lr=0.100
+epoch 16/30 loss=0.146 val_acc=1.000 lr=0.100
+epoch 17/30 loss=0.140 val_acc=1.000 lr=0.100
+epoch 18/30 loss=0.135 val_acc=1.000 lr=0.100
+epoch 19/30 loss=0.131 val_acc=1.000 lr=0.100
+epoch 20/30 loss=0.126 val_acc=1.000 lr=0.100
+epoch 21/30 loss=0.123 val_acc=1.000 lr=0.050
+epoch 22/30 loss=0.121 val_acc=1.000 lr=0.050
+epoch 23/30 loss=0.119 val_acc=1.000 lr=0.050
+epoch 24/30 loss=0.117 val_acc=1.000 lr=0.050
+epoch 25/30 loss=0.115 val_acc=1.000 lr=0.050
+epoch 26/30 loss=0.114 val_acc=1.000 lr=0.050
+epoch 27/30 loss=0.112 val_acc=1.000 lr=0.050
+epoch 28/30 loss=0.110 val_acc=1.000 lr=0.050
+epoch 29/30 loss=0.109 val_acc=1.000 lr=0.050
+epoch 30/30 loss=0.107 val_acc=1.000 lr=0.050
+[train] done best_acc=1.000 -> model_training/out/sequence_head.onnx
+[train] saved model_training/out/sequence_head.onnx (452 bytes) best_acc=1.000
+copied to public/models/expression_sequence_head.onnx 452 bytes
+[eval] val N=43 X=(43, 6, 7)
+[eval] onnxruntime missing, using numpy ONNX runner for ./model_training/out/sequence_head.onnx
+{
+  "val_N": 43,
+  "single": {
+    "acc": 0.86,
+    "f1": {
+      "angry": 1.0,
+      "disgust": 0.875,
+      "fearful": 0.8,
+      "happy": 0.875,
+      "neutral": 0.923,
+      "sad": 0.857,
+      "surprised": 0.667
+    },
+    "ece": 0.2817
+  },
+  "sequence": {
+    "acc": 1.0,
+    "f1": {
+      "angry": 1.0,
+      "disgust": 1.0,
+      "fearful": 1.0,
+      "happy": 1.0,
+      "neutral": 1.0,
+      "sad": 1.0,
+      "surprised": 1.0
+    },
+    "ece": 0.5758,
+    "lat_ms_per_seq": 0.01
+  },
+  "delta_f1_sequence_minus_single": {
+    "angry": 0.0,
+    "disgust": 0.125,
+    "fearful": 0.2,
+    "happy": 0.125,
+    "neutral": 0.077,
+    "sad": 0.143,
+    "surprised": 0.333
+  },
+  "head": "./model_training/out/sequence_head.onnx"
+}
+[eval] wrote model_training/out/eval.json
+[eval] happy F1 single=0.875 seq=1.0 delta=+0.125

@@ -6,3 +6,4 @@ dist_chrome
 .DS_Store
 *.zip
 countenance-*.zip
+/data

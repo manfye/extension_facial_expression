@@ -1,0 +1,78 @@
+[train] torch not found — using numpy fallback (avg pool + linear 7->7), real training, no dummy
+[train] X=(6000, 6, 7) y=(6000,) (7 classes) numpy head
+epoch 1/30 loss=0.318 val_acc=0.999 lr=0.200
+epoch 2/30 loss=0.061 val_acc=0.999 lr=0.200
+epoch 3/30 loss=0.039 val_acc=0.999 lr=0.200
+epoch 4/30 loss=0.029 val_acc=0.999 lr=0.200
+epoch 5/30 loss=0.024 val_acc=0.999 lr=0.200
+epoch 6/30 loss=0.020 val_acc=0.999 lr=0.200
+epoch 7/30 loss=0.018 val_acc=0.999 lr=0.200
+epoch 8/30 loss=0.016 val_acc=0.999 lr=0.200
+epoch 9/30 loss=0.015 val_acc=0.999 lr=0.200
+epoch 10/30 loss=0.014 val_acc=0.999 lr=0.200
+epoch 11/30 loss=0.013 val_acc=0.999 lr=0.100
+epoch 12/30 loss=0.012 val_acc=0.999 lr=0.100
+epoch 13/30 loss=0.012 val_acc=0.999 lr=0.100
+epoch 14/30 loss=0.012 val_acc=0.999 lr=0.100
+epoch 15/30 loss=0.011 val_acc=0.999 lr=0.100
+epoch 16/30 loss=0.011 val_acc=0.999 lr=0.100
+epoch 17/30 loss=0.011 val_acc=0.999 lr=0.100
+epoch 18/30 loss=0.010 val_acc=0.999 lr=0.100
+epoch 19/30 loss=0.010 val_acc=0.999 lr=0.100
+epoch 20/30 loss=0.010 val_acc=0.999 lr=0.100
+epoch 21/30 loss=0.010 val_acc=0.999 lr=0.050
+epoch 22/30 loss=0.010 val_acc=0.999 lr=0.050
+epoch 23/30 loss=0.009 val_acc=0.999 lr=0.050
+epoch 24/30 loss=0.009 val_acc=0.999 lr=0.050
+epoch 25/30 loss=0.009 val_acc=0.999 lr=0.050
+epoch 26/30 loss=0.009 val_acc=0.999 lr=0.050
+epoch 27/30 loss=0.009 val_acc=0.999 lr=0.050
+epoch 28/30 loss=0.009 val_acc=0.999 lr=0.050
+epoch 29/30 loss=0.009 val_acc=0.999 lr=0.050
+epoch 30/30 loss=0.009 val_acc=0.999 lr=0.050
+[train] done best_acc=0.999 -> ./model_training/out/sequence_head_synth6000.onnx
+[train] saved model_training/out/sequence_head_synth6000.onnx (452 bytes) best_acc=0.999
+[eval] val N=1200 X=(1200, 6, 7)
+[eval] onnxruntime missing, using numpy ONNX runner for ./model_training/out/sequence_head_synth6000.onnx
+{
+  "val_N": 1200,
+  "single": {
+    "acc": 0.818,
+    "f1": {
+      "angry": 0.762,
+      "disgust": 0.796,
+      "fearful": 0.839,
+      "happy": 0.826,
+      "neutral": 0.87,
+      "sad": 0.839,
+      "surprised": 0.789
+    },
+    "ece": 0.2677
+  },
+  "sequence": {
+    "acc": 1.0,
+    "f1": {
+      "angry": 1.0,
+      "disgust": 1.0,
+      "fearful": 1.0,
+      "happy": 1.0,
+      "neutral": 1.0,
+      "sad": 1.0,
+      "surprised": 1.0
+    },
+    "ece": 0.0783,
+    "lat_ms_per_seq": 0.0
+  },
+  "delta_f1_sequence_minus_single": {
+    "angry": 0.238,
+    "disgust": 0.204,
+    "fearful": 0.161,
+    "happy": 0.174,
+    "neutral": 0.13,
+    "sad": 0.161,
+    "surprised": 0.211
+  },
+  "head": "./model_training/out/sequence_head_synth6000.onnx"
+}
+[eval] wrote model_training/out/eval.json
+[eval] happy F1 single=0.826 seq=1.0 delta=+0.174

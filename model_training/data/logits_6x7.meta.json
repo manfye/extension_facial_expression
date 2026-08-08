@@ -1,0 +1,42 @@
+[
+  {
+    "clip": "data/crema-videos/1001_IWL_SAD_XX.flv",
+    "label": "sad"
+  },
+  {
+    "clip": "data/crema-videos/1002_IOM_FEA_XX.flv",
+    "label": "fearful"
+  },
+  {
+    "clip": "data/crema-videos/1002_IEO_HAP_MD.flv",
+    "label": "happy"
+  },
+  {
+    "clip": "data/crema-videos/1002_TSI_SAD_XX.flv",
+    "label": "sad"
+  },
+  {
+    "clip": "data/crema-videos/1002_IEO_SAD_LO.flv",
+    "label": "sad"
+  },
+  {
+    "clip": "data/crema-videos/1001_IOM_ANG_XX.flv",
+    "label": "angry"
+  },
+  {
+    "clip": "data/crema-videos/1001_ITH_HAP_XX.flv",
+    "label": "happy"
+  },
+  {
+    "clip": "data/crema-videos/1002_IOM_DIS_XX.flv",
+    "label": "disgust"
+  },
+  {
+    "clip": "data/crema-videos/1002_IOM_SAD_XX.flv",
+    "label": "sad"
+  },
+  {
+    "clip": "data/crema-videos/1003_DFA_HAP_XX.flv",
+    "label": "happy"
+  }
+]

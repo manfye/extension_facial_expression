@@ -1,0 +1,40 @@
+{
+  "val_N": 1489,
+  "single": {
+    "acc": 0.371,
+    "f1": {
+      "angry": 0.007,
+      "disgust": 0.478,
+      "fearful": 0.146,
+      "happy": 0.81,
+      "neutral": 0.482,
+      "sad": 0.213,
+      "surprised": 0.0
+    },
+    "ece": 0.4591
+  },
+  "sequence": {
+    "acc": 0.717,
+    "f1": {
+      "angry": 0.704,
+      "disgust": 0.781,
+      "fearful": 0.675,
+      "happy": 0.938,
+      "neutral": 0.68,
+      "sad": 0.493,
+      "surprised": 0.0
+    },
+    "ece": 0.01,
+    "lat_ms_per_seq": 0.01
+  },
+  "delta_f1_sequence_minus_single": {
+    "angry": 0.697,
+    "disgust": 0.303,
+    "fearful": 0.529,
+    "happy": 0.128,
+    "neutral": 0.198,
+    "sad": 0.28,
+    "surprised": 0.0
+  },
+  "head": "/tmp/seq_head_full.onnx"
+}

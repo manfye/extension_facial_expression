@@ -6,7 +6,7 @@ export type OverlayStyle = "label" | "emoji" | "animated";
 export type RetentionDays = 7 | 30 | 90 | 0;
 
 const OVERLAY_STYLE_KEY = "overlayStyle";
-const DEFAULT_OVERLAY_STYLE: OverlayStyle = "label";
+const DEFAULT_OVERLAY_STYLE: OverlayStyle = "animated";
 const CONFIDENCE_THRESHOLD_KEY = "confidenceThreshold";
 const DEFAULT_CONFIDENCE_THRESHOLD = 0.45;
 const RETENTION_DAYS_KEY = "retentionDays";

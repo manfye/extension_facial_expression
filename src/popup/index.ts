@@ -21,8 +21,8 @@ const toggleButton = document.getElementById("toggle") as HTMLButtonElement;
 const statusEl = document.getElementById("status") as HTMLParagraphElement;
 const statusDot = document.getElementById("status-dot") as HTMLSpanElement;
 const overlayStyleSelect = document.getElementById("overlay-style") as HTMLSelectElement;
-const devModeCheckbox = document.getElementById("dev-mode") as HTMLInputElement;
-const batterySaverCheckbox = document.getElementById("battery-saver") as HTMLInputElement;
+const devModeCheckbox = document.getElementById("dev-mode") as HTMLInputElement | null;
+const batterySaverCheckbox = document.getElementById("battery-saver") as HTMLInputElement | null;
 const historyLink = document.getElementById("history-link") as HTMLAnchorElement;
 const privacyCard = document.getElementById("privacy-card") as HTMLElement;
 const privacyAcknowledge = document.getElementById("privacy-acknowledge") as HTMLButtonElement;
@@ -34,10 +34,11 @@ const livePreview = document.getElementById("live-preview") as HTMLDivElement;
 const liveEmoji = document.getElementById("live-emoji") as HTMLDivElement;
 const liveLabel = document.getElementById("live-label") as HTMLDivElement;
 const liveConf = document.getElementById("live-conf") as HTMLDivElement;
-const confidenceInput = document.getElementById("confidence-threshold") as HTMLInputElement;
-const confidenceValue = document.getElementById("confidence-value") as HTMLSpanElement;
-const retentionSelect = document.getElementById("retention-days") as HTMLSelectElement;
+const confidenceInput = document.getElementById("confidence-threshold") as HTMLInputElement | null;
+const confidenceValue = document.getElementById("confidence-value") as HTMLSpanElement | null;
+const retentionSelect = document.getElementById("retention-days") as HTMLSelectElement | null;
 const deleteHistory = document.getElementById("delete-history") as HTMLButtonElement;
+const openSettings = document.getElementById("open-settings") as HTMLAnchorElement | null;
 
 let timerHandle: ReturnType<typeof setInterval> | null = null;
 
@@ -240,22 +241,37 @@ overlayStyleSelect.addEventListener("change", () => {
   void setOverlayStyle(overlayStyleSelect.value as OverlayStyle);
 });
 
-devModeCheckbox.addEventListener("change", () => {
-  void setDevMode(devModeCheckbox.checked);
-});
+if (devModeCheckbox) {
+  devModeCheckbox.addEventListener("change", () => {
+    void setDevMode(devModeCheckbox.checked);
+  });
+}
 
-batterySaverCheckbox.addEventListener("change", () => {
-  void setBatterySaver(batterySaverCheckbox.checked);
-});
+if (batterySaverCheckbox) {
+  batterySaverCheckbox.addEventListener("change", () => {
+    void setBatterySaver(batterySaverCheckbox.checked);
+  });
+}
 
-confidenceInput.addEventListener("input", () => {
-  updateConfidenceLabel();
-  void setConfidenceThreshold(Number(confidenceInput.value) / 100);
-});
+if (confidenceInput) {
+  confidenceInput.addEventListener("input", () => {
+    updateConfidenceLabel();
+    void setConfidenceThreshold(Number(confidenceInput.value) / 100);
+  });
+}
 
-retentionSelect.addEventListener("change", () => {
-  void setRetentionDays(Number(retentionSelect.value) as RetentionDays);
-});
+if (retentionSelect) {
+  retentionSelect.addEventListener("change", () => {
+    void setRetentionDays(Number(retentionSelect.value as RetentionDays));
+  });
+}
+
+if (openSettings) {
+  openSettings.addEventListener("click", (e) => {
+    e.preventDefault();
+    void chrome.tabs.create({ url: chrome.runtime.getURL("src/settings/index.html") });
+  });
+}
 
 deleteHistory.addEventListener("click", async () => {
   if (!confirm("Delete all saved session history? This cannot be undone.")) return;

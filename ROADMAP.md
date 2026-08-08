@@ -81,7 +81,7 @@ Goal: make post-call review useful (interview use-case).
 >
 > | # | Task | What changes | Files | Effort | Depends | Success |
 > |---|------|--------------|-------|--------|---------|---------|
-> | 5.1 | **Eval harness** — 500-face diverse set (RAF-DB subset + your YouTube/Meet captures, 6 skin tones, glasses, 0-45° yaw, 20-200 px face), script `npm run eval:face` logs per-class F1, ECE, id-swap rate | `docs/evals/*.csv`, `scripts/eval-face.ts`, `public/models/README.md` | S | — | Baseline F1 `happy 0.82, fearful 0.58` logged |
+> | 5.1 | **Complete eval harness** — evaluate the frozen MobileFaceNet baseline on all six sampled frames per clip, not only the last frame; report frame-level accuracy plus clip-level last-frame, mean-logit, and majority-vote results; compare against the six-class temporal head; use actor/speaker-independent train/validation splits; include per-class precision/recall/F1, accuracy, confusion matrix, ECE, p50/p95 latency, throughput, detector/alignment fallback rate, class counts, and missing-label warnings (CREMA-D has no `surprised`); make runs reproducible with fixed seeds and save JSON/CSV artifacts | `model_training/eval.py`, `docs/evals/*.csv`, `docs/evals/results/*.json`, `scripts/eval-face.ts`, `public/models/README.md` | M | — | Reproducible MobileFaceNet baseline and temporal comparison before architecture/model changes; baseline currently measured as single 0.371 vs sequence 0.717 |
 > | 5.2 | **Detector polish** — lower `SCORE_THRESHOLD 0.6→0.48` for miniplayer (your 300 px PiP), add 2-scale pyramid (640 + 320) for tiny faces, keep NMS 0.3, add `faceSize` filter (<18 px → drop) | `src/lib/face-detector-model.ts`, `src/lib/face-tracker.ts` `MIN_FACE_SIZE` | S | 5.1 | Recall small face +18 pp, no extra FP |
 > | 5.3 | **Alignment + quality gate** — expand fallback pad `25%→35%` + clamp, add `blurScore` (Laplacian variance) + `illum` (mean 40-200) gate → `uncertain` before model, not after; log gate rate | `src/lib/expression-model.ts`, `src/lib/face-quality.ts` (new) | S | 5.1 | Gate 12% blurry as `uncertain`, F1 `neutral` +4 pp |
 > | 5.4 | **Classifier upgrade path** — keep MobileFaceNet as default, add **INT8** `20 MB` + optional `EfficientNet-B0` `12 MB` swap via `chrome.storage.local` model picker; fine-tune last `fc` on your 500 set (freeze backbone) | `public/models/*INT8.onnx`, `src/lib/expression-model.ts` `MODEL_URL` picker, `docs/evals/` side-by-side | M | 5.1, 5.3 | `happy/neutral` F1 0.88, `fearful` 0.68 within 50 MB |
@@ -89,10 +89,18 @@ Goal: make post-call review useful (interview use-case).
 > | 5.6 | **Re-ID always-on for small N** — `SFace` on-demand already; make it **always** for `N≤3` faces (not just `hasRecentlyLost`), `cosine>0.52`, store `3×128` gallery per id, `batterySaver` disables | `src/lib/face-id-model.ts`, `src/offscreen/index.ts`, `src/lib/face-tracker.ts` | S | 5.5 | Same-id after 5 s gap 90% vs 60% now |
 > | 5.7 | **Overlay truth** — `animated` no-box (you asked), plus `label` box 15% padded to match classifier’s effective crop, `dev` shows `112→label` preview already (0.1.16) — add `112 preview` border color = `EMOTION_COLOR` | `src/content/index.ts` | S | 5.3 | Human sees same 112 as model |
 > | 5.8 | **Perf** — `WebGPU` first for `SFace`+`MobileFaceNet`, `wasm` fallback, `deviceMemory<4` disables `SFace`→`center distance` | `src/lib/*-model.ts`, `src/offscreen/index.ts` | S | 5.6 | p95 <120 ms/face on M1 |
+> | 5.9 | **Nerd stats / processing observability** — dev-mode panel showing capture frames received, detection frames completed, faces detected, single-frame classifications, six-frame temporal windows, final overlay outputs, dropped/busy ticks, effective FPS, per-stage p50/p95 latency, active backend (`WebGPU`/`WASM`), and model-load time; counters reset per session and are aggregate-only | `src/lib/messaging.ts`, `src/offscreen/index.ts`, `src/popup/index.html`, `src/popup/index.ts`, `src/content/index.ts` | S | 5.1 | User can see processing/output counts and performance without storing raw frames, logits, or embeddings |
 >
 > **C. Feasibility — can we perfect video on-device?**
 > * **Yes, without server.** All above stay `<50 MB` CRX (INT8 + optional download), `<120 ms` p95, `~8% CPU` at 2 faces. YuNet+SFace+MobileFaceNet share `112` warp, no extra resize. `SFace` on-demand for `N≤3` is `~30 ms` only on reacquire, not per frame.
 > * **Risk:** `fearful`/`disgust` still <0.70 without larger model — mitigated by `INT8 EfficientNet` swap + your 500 set fine-tune.
+>
+> **D. Edge-device constraints**
+> * Keep the six-class temporal head tiny: prefer attention/weighted pooling plus a small MLP or the existing Conv1D head; avoid a Transformer or larger recurrent stack. Target `<50 KB` ONNX and `<1–2 ms` head inference.
+> * Runtime nerd stats must be aggregate-only: scalar counters, rolling p50/p95 windows, and one telemetry update per second or less. Never retain or send per-frame images, logits, embeddings, or unbounded event arrays.
+> * Keep stats disabled or minimized outside dev mode; reset counters per session; cap rolling samples at a small fixed ring buffer, for example 60–120 entries.
+> * The processing loop must remain bounded: dropped/busy ticks are counted rather than queued, and stats collection must not add a model run, frame copy, persistent write, or noticeable UI work.
+> * Evaluate accuracy offline with the full protocol, but judge shipping changes against edge budgets: model size, memory, CPU, p50/p95 latency, effective FPS, battery impact, and multi-face scaling.
 >
 > ### Phase 6 — Tone, Transcription & Fusion (v1.2-1.3) — Exact Plan + Feasibility
 > **Goal:** Add voice as second signal without leaving on-device. Feasible **yes**, but heavy — must be sliced.
@@ -155,11 +163,11 @@ Goal: make post-call review useful (interview use-case).
 ## Suggested Order (fix one by one)
 
 ```
-0.1 → 0.2 → 0.3 → 0.4 → 1.1 → 1.4 → 1.3 → 2.2 → 2.1 → 1.2 → 1.5 → 3.2 → 3.1 → 4.1 → 4.2 → 5.1 → 5.2 → 5.3 → 5.4 → 5.5 → 5.6 → 5.7 → 5.8 → 6.1 → 6.2 → 6.3 → 6.4 → 6.5 → 6.6 → 6.7 → 7 → 8
+0.1 → 0.2 → 0.3 → 0.4 → 1.1 → 1.4 → 1.3 → 2.2 → 2.1 → 1.2 → 1.5 → 3.2 → 3.1 → 4.1 → 4.2 → 5.1 → 5.2 → 5.3 → 5.4 → 5.5 → 5.6 → 5.7 → 5.8 → 5.9 → 6.1 → 6.2 → 6.3 → 6.4 → 6.5 → 6.6 → 6.7 → 7 → 8
 ```
 
 Next up: **5.1 Eval harness → 5.2 Detector polish — video perfection first, then 6.x audio after**
 
 ---
 
-*Last updated: 2026-08-07 — phases 0-4 ✅, v0.1.18, video perfection Phase 5 (5.1-5.8) inserted before audio, tone → Phase 6, monetization → Phase 7, scale → Phase 8*
+*Last updated: 2026-08-08 — phases 0-4 ✅, v0.1.18, video perfection Phase 5 (5.1-5.9) inserted before audio, tone → Phase 6, monetization → Phase 7, scale → Phase 8*

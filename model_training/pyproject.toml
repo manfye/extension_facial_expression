@@ -1,0 +1,16 @@
+[project]
+name = "countenance-training"
+version = "0.1.0"
+description = "Temporal head for expression sequence (6×7 logits → label)"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy",
+  "onnx",
+  "onnxruntime",
+  "onnxscript>=0.7.1",
+  "opencv-python",
+  "torch",
+]
+
+[tool.uv]
+managed = true

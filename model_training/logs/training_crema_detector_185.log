@@ -1,0 +1,14 @@
+[train] X=(185, 6, 7) y=(185,) (6 classes)
+epoch 1/30 loss=1.921 val_acc=0.297
+Traceback (most recent call last):
+  File "/Volumes/Mac_Extra/github/extension_facial_expression/model_training/train_sequence_head.py", line 166, in <module>
+    train(args.data, args.out, epochs=args.epochs)
+  File "/Volumes/Mac_Extra/github/extension_facial_expression/model_training/train_sequence_head.py", line 155, in train
+    torch.onnx.export(head, dummy, out_path, input_names=["logits_seq"], output_names=["logits"], opset_version=11, dynamic_axes={"logits_seq": {0: "batch"}})
+  File "/Volumes/Mac_Extra/github/extension_facial_expression/model_training/.venv/lib/python3.12/site-packages/torch/onnx/__init__.py", line 286, in export
+    from torch.onnx._internal.exporter import _compat
+  File "/Volumes/Mac_Extra/github/extension_facial_expression/model_training/.venv/lib/python3.12/site-packages/torch/onnx/_internal/exporter/_compat.py", line 16, in <module>
+    from torch.onnx._internal.exporter import (
+  File "/Volumes/Mac_Extra/github/extension_facial_expression/model_training/.venv/lib/python3.12/site-packages/torch/onnx/_internal/exporter/_core.py", line 19, in <module>
+    import onnxscript
+ModuleNotFoundError: No module named 'onnxscript'

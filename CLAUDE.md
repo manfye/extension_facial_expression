@@ -19,7 +19,12 @@ inference runs on-device — no server round-trip:
   see `src/lib/face-detector-model.ts` for the decode/NMS port and why every frame must be letterboxed to
   exactly 640×640 before inference.
 - **Expression classification**: [OpenCV Zoo's `facial_expression_recognition_mobilefacenet_2022july.onnx`](https://github.com/opencv/opencv_zoo/tree/main/models/facial_expression_recognition)
-  run via `onnxruntime-web` (WASM backend). 7 classes: angry, disgust, fearful, happy, neutral, sad, surprised.
+  run via `onnxruntime-web` (WASM backend). The frozen base model emits 7 raw logits in this exact order:
+  angry, disgust, fearful, happy, neutral, sad, surprised.
+- **Product emotion policy**: the user-facing temporal head is six-class — angry, disgust, fearful, happy, neutral, sad.
+  It consumes six frames of all seven base logits (`[6, 7]`) but emits six output logits. Keep the seventh
+  base-model logit as an input feature; do not expose or silently relabel `surprised` as `neutral`. The current
+  runtime is still single-frame seven-class inference plus `FaceTracker` smoothing; temporal-head wiring is pending.
 - **Capture source**: `chrome.tabCapture` (the active tab), not the webcam and not full-screen `desktopCapture`.
 - **Overlay style**: user-selectable in the popup — text label + confidence (with a bounding box), or a small
   borderless emoji badge floating just above the head (`src/lib/settings.ts`, synced via `chrome.storage.sync`).
@@ -130,6 +135,11 @@ because a service worker has no DOM/canvas/WebGL access, so capture + ML inferen
   throw `Error: Session already started` and wedge the pipeline. Only the actual `run()` call is serialized;
   crop/preprocessing per face still happens concurrently.
 
+- **Temporal head contract** — when implemented, train the head with `X: N×6×7` from the frozen
+  MobileFaceNet and six-class targets `y: 0–5`; the head architecture ends in `FC 6`, and runtime
+  softmax/label mapping must use only `[angry, disgust, fearful, happy, neutral, sad]`. Seven-class
+  datasets must filter or explicitly handle `surprised` examples before this product head is trained.
+
 - **`src/lib/face-detector-model.ts`** — YuNet face detector wrapper, `onnxruntime-web`. The exported ONNX
   graph (`face_detection_yunet_2023mar.onnx`) only accepts an exact `[1,3,640,640]` input — verified empirically
   against both `onnxruntime-web` and `onnxruntime-node`, which reject any other shape outright, even though
@@ -184,7 +194,8 @@ because a service worker has no DOM/canvas/WebGL access, so capture + ML inferen
 - **`src/lib/settings.ts`** / **`src/lib/emoji.ts`** — `OverlayStyle` (`"label" | "emoji"`) and `devMode`
   (boolean) are the cross-context user settings so far, same `chrome.storage.sync` read/write/subscribe
   pattern for each. `emojiForExpression` in `emoji.ts` must stay in sync with the label set in
-  `expression-model.ts`'s `LABELS`.
+  `expression-model.ts`'s raw base `LABELS`; once the six-class temporal head is wired, the user-facing
+  overlay/history label set must instead be the six product emotions.
 
 - **`src/lib/color.ts`** — `colorForId(id)` is the single golden-angle HSL color hash, shared by the content
   script overlay (`colorForId(face.id)`) and the history page (`colorForId(event.speakerId)`) so the same

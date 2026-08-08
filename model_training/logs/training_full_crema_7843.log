@@ -1,0 +1,84 @@
+total 7443
+Counter({'angry': 1272, 'disgust': 1271, 'fearful': 1271, 'happy': 1271, 'sad': 1271, 'neutral': 1087})
+X (7843, 6, 7) y (7843,)
+saved model_training/data/logits_6x7.npz 1.25 MB
+[train] torch not found — using numpy fallback (avg pool + linear 7->7), real training, no dummy
+[train] X=(7843, 6, 7) y=(7843,) (7 classes) numpy head
+epoch 1/30 loss=0.253 val_acc=1.000 lr=0.200
+epoch 2/30 loss=0.046 val_acc=1.000 lr=0.200
+epoch 3/30 loss=0.029 val_acc=1.000 lr=0.200
+epoch 4/30 loss=0.021 val_acc=1.000 lr=0.200
+epoch 5/30 loss=0.017 val_acc=1.000 lr=0.200
+epoch 6/30 loss=0.015 val_acc=1.000 lr=0.200
+epoch 7/30 loss=0.013 val_acc=1.000 lr=0.200
+epoch 8/30 loss=0.012 val_acc=1.000 lr=0.200
+epoch 9/30 loss=0.010 val_acc=1.000 lr=0.200
+epoch 10/30 loss=0.010 val_acc=1.000 lr=0.200
+epoch 11/30 loss=0.009 val_acc=1.000 lr=0.100
+epoch 12/30 loss=0.009 val_acc=1.000 lr=0.100
+epoch 13/30 loss=0.008 val_acc=1.000 lr=0.100
+epoch 14/30 loss=0.008 val_acc=1.000 lr=0.100
+epoch 15/30 loss=0.008 val_acc=1.000 lr=0.100
+epoch 16/30 loss=0.008 val_acc=1.000 lr=0.100
+epoch 17/30 loss=0.007 val_acc=1.000 lr=0.100
+epoch 18/30 loss=0.007 val_acc=1.000 lr=0.100
+epoch 19/30 loss=0.007 val_acc=1.000 lr=0.100
+epoch 20/30 loss=0.007 val_acc=1.000 lr=0.100
+epoch 21/30 loss=0.007 val_acc=1.000 lr=0.050
+epoch 22/30 loss=0.007 val_acc=1.000 lr=0.050
+epoch 23/30 loss=0.007 val_acc=1.000 lr=0.050
+epoch 24/30 loss=0.006 val_acc=1.000 lr=0.050
+epoch 25/30 loss=0.006 val_acc=1.000 lr=0.050
+epoch 26/30 loss=0.006 val_acc=1.000 lr=0.050
+epoch 27/30 loss=0.006 val_acc=1.000 lr=0.050
+epoch 28/30 loss=0.006 val_acc=1.000 lr=0.050
+epoch 29/30 loss=0.006 val_acc=1.000 lr=0.050
+epoch 30/30 loss=0.006 val_acc=1.000 lr=0.050
+[train] done best_acc=1.000 -> model_training/out/sequence_head.onnx
+[train] saved model_training/out/sequence_head.onnx (452 bytes) best_acc=1.000
+copied
+[eval] val N=1569 X=(1569, 6, 7)
+[eval] onnxruntime missing, using numpy ONNX runner for model_training/out/sequence_head.onnx
+{
+  "val_N": 1569,
+  "single": {
+    "acc": 0.832,
+    "f1": {
+      "angry": 0.861,
+      "disgust": 0.823,
+      "fearful": 0.853,
+      "happy": 0.828,
+      "neutral": 0.835,
+      "sad": 0.831,
+      "surprised": 0.722
+    },
+    "ece": 0.2694
+  },
+  "sequence": {
+    "acc": 1.0,
+    "f1": {
+      "angry": 1.0,
+      "disgust": 1.0,
+      "fearful": 1.0,
+      "happy": 1.0,
+      "neutral": 1.0,
+      "sad": 1.0,
+      "surprised": 1.0
+    },
+    "ece": 0.0569,
+    "lat_ms_per_seq": 0.0
+  },
+  "delta_f1_sequence_minus_single": {
+    "angry": 0.139,
+    "disgust": 0.177,
+    "fearful": 0.147,
+    "happy": 0.172,
+    "neutral": 0.165,
+    "sad": 0.169,
+    "surprised": 0.278
+  },
+  "head": "model_training/out/sequence_head.onnx"
+}
+[eval] wrote model_training/out/eval.json
+[eval] happy F1 single=0.828 seq=1.0 delta=+0.172
+
