@@ -104,7 +104,7 @@ export async function classifyExpression(
   faceRect: { x: number; y: number; width: number; height: number },
   keypoints: { x: number; y: number }[] = [],
   withDebug = false,
-): Promise<{ label: string; confidence: number; debugDataUrl?: string }> {
+): Promise<{ label: string; confidence: number; logits: Float32Array; debugDataUrl?: string }> {
   const canvas = acquireCanvas();
   const ctx = canvas.getContext("2d", { willReadFrequently: true } as unknown as CanvasRenderingContext2DSettings);
   if (!ctx) throw new Error("2D canvas context unavailable");
@@ -183,7 +183,7 @@ export async function classifyExpression(
     if ((probs[i] ?? 0) > (probs[bestIdx] ?? 0)) bestIdx = i;
   }
 
-  return { label: LABELS[bestIdx] ?? "neutral", confidence: probs[bestIdx] ?? 0, debugDataUrl };
+  return { label: LABELS[bestIdx] ?? "neutral", confidence: probs[bestIdx] ?? 0, logits: new Float32Array(logits), debugDataUrl };
 }
 
 function affineTransform(

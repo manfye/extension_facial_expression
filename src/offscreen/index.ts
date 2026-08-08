@@ -1,4 +1,5 @@
 import { classifyExpression, getInferenceBackend, warmupExpressionModel } from "../lib/expression-model";
+import { runSequenceHead, sequenceLogitsToLabel, warmupSequenceModel } from "../lib/expression-sequence-model";
 import { detectFaces, warmupFaceDetector } from "../lib/face-detector-model";
 import { FaceTracker, type RawDetection } from "../lib/face-tracker";
 import { getFaceEmbedding } from "../lib/face-id-model";
@@ -51,7 +52,34 @@ interface ClassificationCacheEntry {
   keypoints: { x: number; y: number }[];
   label: string;
   confidence: number;
+  logits: Float32Array;
   classifiedAt: number;
+}
+
+// Sliding window + sliding cache for temporal head (original 7-in gru32 6×7→6 30K)
+// Per FaceTracker id: keep last 6×7 raw logits, run sequence every tick after warm-up (stride 1),
+// cache by hash of 42 floats to avoid duplicate ONNX run when face static.
+const WINDOW = 6;
+const SEQ_CACHE_TTL_MS = 4000;
+interface SequenceCacheEntry {
+  history: Float32Array[]; // 6 × Float32Array(7) raw logits
+  lastHash: string;
+  lastSeq: Float32Array | null;
+  lastSeqAt: number;
+  emaLogits: Float32Array | null; // EMA over sequence outputs for stability
+}
+const sequenceCache = new Map<number, SequenceCacheEntry>();
+function hashLogitsSequence(history: Float32Array[]): string {
+  // Fast hash: sum + first/last values, enough for cache key (collisions fall back to rerun)
+  let h = 0;
+  for (const arr of history) for (let i = 0; i < arr.length; i++) h = (h * 31 + Math.floor((arr[i] ?? 0) * 100)) | 0;
+  return String(h);
+}
+function lerpFloat32(a: Float32Array | null, b: Float32Array, alpha: number): Float32Array {
+  if (!a || a.length !== b.length) return new Float32Array(b);
+  const out = new Float32Array(a.length);
+  for (let i = 0; i < a.length; i++) out[i] = (a[i] ?? 0) * (1 - alpha) + (b[i] ?? 0) * alpha;
+  return out;
 }
 
 let classificationCache: ClassificationCacheEntry[] = [];
@@ -91,6 +119,7 @@ async function startCapture(tabId: number, streamId: string, sessionId: string, 
   detectionIntervalMs = batterySaver ? BATTERY_SAVER_INTERVAL_MS : DETECT_INTERVAL_MS;
   tracker = new FaceTracker();
   classificationCache = [];
+  sequenceCache.clear();
   lastLoggedLabelBySpeaker = new Map();
   calibrationStart = Date.now();
   calibrationSamples = [];
@@ -98,6 +127,7 @@ async function startCapture(tabId: number, streamId: string, sessionId: string, 
   calibrationDone = false;
   await warmupFaceDetector();
   await warmupExpressionModel();
+  await warmupSequenceModel();
   runDetectionLoop();
 }
 
@@ -111,6 +141,7 @@ function stopCapture(): void {
   currentTabId = null;
   currentSessionId = null;
   classificationCache = [];
+  sequenceCache.clear();
   calibrationSamples = [];
   calibrationOffset = 0;
   calibrationDone = false;
@@ -172,11 +203,11 @@ function runDetectionLoop(): void {
               keypointDrift(cached.keypoints, detection.keypoints) >= CLASSIFICATION_KEYPOINT_DRIFT;
 
             if (!shouldRefresh && cached) {
-              return { box: currentBox, label: cached.label, confidence: cached.confidence, keypoints: detection.keypoints };
+              return { box: currentBox, label: cached.label, confidence: cached.confidence, keypoints: detection.keypoints, logits: cached.logits };
             }
 
             const shouldSendDebug = devModeEnabled && claimedCacheEntries.size === 0 && currentTabId !== null;
-            const { label, confidence, debugDataUrl } = await classifyExpression(
+            const { label, confidence, logits, debugDataUrl } = await classifyExpression(
               video,
               { x: currentBox.x * video.videoWidth, y: currentBox.y * video.videoHeight, width: currentBox.width * video.videoWidth, height: currentBox.height * video.videoHeight },
               detection.keypoints,
@@ -204,6 +235,7 @@ function runDetectionLoop(): void {
               keypoints: detection.keypoints,
               label: displayLabel,
               confidence: smoothedConfidence,
+              logits,
               classifiedAt: Date.now(),
             } satisfies ClassificationCacheEntry;
             if (cachedIndex >= 0) classificationCache[cachedIndex] = nextEntry;
@@ -214,6 +246,7 @@ function runDetectionLoop(): void {
               label: displayLabel,
               confidence: smoothedConfidence,
               keypoints: detection.keypoints,
+              logits,
             };
           }),
         )
@@ -263,7 +296,82 @@ function runDetectionLoop(): void {
       }
 
       // Smooths box jitter and debounces label flicker across frames — see face-tracker.ts.
-      const faces: FaceExpression[] = tracker.update(raw);
+      let faces: FaceExpression[] = tracker.update(raw);
+      // — Sliding window temporal head (original 7-in gru32 6×7→6) with sliding cache —
+      // For each tracked face, maintain last 6×7 raw logits (stride 1), run sequence head every tick after warm-up,
+      // cache by hash so static face skips duplicate ONNX run, EMA over sequence logits for stability.
+      // Map raw logits to faces via IoU (tracker already matched, so reuse raw positions)
+      const nowMs = Date.now();
+      // Clean old sequenceCache entries
+      for (const [id, entry] of sequenceCache.entries()) {
+        if (nowMs - entry.lastSeqAt > SEQ_CACHE_TTL_MS && entry.history.length === 0) sequenceCache.delete(id);
+      }
+      // Build map from face id to raw logits via nearest raw detection
+      const faceLogitsMap = new Map<number, Float32Array>();
+      for (const face of faces) {
+        let bestIoU = 0;
+        let bestLogits: Float32Array | undefined;
+        for (const r of raw) {
+          if (!r.logits) continue;
+          const x1 = Math.max(face.box.x, r.box.x);
+          const y1 = Math.max(face.box.y, r.box.y);
+          const x2 = Math.min(face.box.x + face.box.width, r.box.x + r.box.width);
+          const y2 = Math.min(face.box.y + face.box.height, r.box.y + r.box.height);
+          const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+          const union = face.box.width * face.box.height + r.box.width * r.box.height - inter;
+          const iu = union > 0 ? inter / union : 0;
+          if (iu > bestIoU) {
+            bestIoU = iu;
+            bestLogits = r.logits;
+          }
+        }
+        if (bestLogits) faceLogitsMap.set(face.id, bestLogits);
+      }
+      // For each face, update sliding window and try temporal
+      faces = await Promise.all(
+        faces.map(async (face) => {
+          const logits = faceLogitsMap.get(face.id);
+          if (!logits) return face;
+          let entry = sequenceCache.get(face.id);
+          if (!entry) {
+            entry = { history: [], lastHash: "", lastSeq: null, lastSeqAt: 0, emaLogits: null };
+            sequenceCache.set(face.id, entry);
+          }
+          entry.history.push(new Float32Array(logits));
+          if (entry.history.length > WINDOW) entry.history.shift();
+          // Need 6 frames to run temporal
+          if (entry.history.length < WINDOW) return face;
+          // Sliding cache: hash 42 floats
+          const hash = hashLogitsSequence(entry.history);
+          let seqLogits: Float32Array | null = entry.lastSeq;
+          if (hash !== entry.lastHash || !seqLogits || nowMs - entry.lastSeqAt > SEQ_CACHE_TTL_MS) {
+            // Flatten 6×7 -> 42
+            const flat = new Float32Array(WINDOW * 7);
+            for (let i = 0; i < WINDOW; i++) {
+              const arr = entry.history[i];
+              if (arr) flat.set(arr, i * 7);
+            }
+            try {
+              seqLogits = await runSequenceHead(flat);
+              entry.lastSeq = seqLogits;
+              entry.lastHash = hash;
+              entry.lastSeqAt = nowMs;
+            } catch (e) {
+              console.warn("[capture] sequence head failed", e);
+              return face;
+            }
+          }
+          if (!seqLogits) return face;
+          // EMA over sequence outputs for better detection (0.3 same as FaceTracker BOX_SMOOTHING)
+          entry.emaLogits = lerpFloat32(entry.emaLogits, seqLogits, 0.3);
+          const seqOut = entry.emaLogits ?? seqLogits;
+          const { label: seqLabel, confidence: seqConf } = sequenceLogitsToLabel(seqOut);
+          return { ...face, label: seqLabel, confidence: seqConf };
+        }),
+      );
+      // Evict sequenceCache for faces no longer tracked
+      const aliveIds = new Set(faces.map((f) => f.id));
+      for (const id of [...sequenceCache.keys()]) if (!aliveIds.has(id)) sequenceCache.delete(id);
       // Adaptive interval: idle -> slow, 1 face -> fast, multi -> medium
       detectionIntervalMs = getAdaptiveInterval(faces.length);
 

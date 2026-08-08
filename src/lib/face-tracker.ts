@@ -27,6 +27,7 @@ export interface RawDetection {
   confidence: number;
   keypoints: Point[];
   embedding?: Float32Array;
+  logits?: Float32Array; // raw 7 logits from MobileFaceNet, for temporal sliding window
 }
 
 export interface TrackedFace {
