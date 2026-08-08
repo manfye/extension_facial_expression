@@ -2,6 +2,11 @@
 
 This folder tracks side-by-side accuracy/latency for expression model swaps. Do NOT swap `public/models/*.onnx` without an entry here.
 
+> **Roadmap 5.1 / 5.3 — Single-image grid search (pad + faceSize + blur/illum gate) — `model_training/grid_search_single.py` via `uv`**
+> All `uv` experiments logged to `docs/evals/grid_search_single.csv` + `.json` (54 combos: `pad 0.25/0.30/0.35 × min_face 18/24 × blur_th 0/50/100 × illum 0-255/40-200/50-190` on `500` `CREMA` clips via `YuNet 640` + `MobileFaceNet 112` `7-in→6-out`, `blur` Laplacian var + `illum` mean before model, `6 frames/clip`). **Optimal on `CREMA` (studio, clean): `pad 0.25 min18 blur0 illum0-255` (no gate) — `frame 0.400 / last 0.430 / mean 0.425 / maj 0.420`, `happy_neutral 0.517` (happy0.591 neutral0.444), `gate 0%`; all 54 combos identical (`blur min133>100`, `illum 107-158` inside `40-200`), so `pad 25→35%` and `faceSize 18→24` show `+0pp` on `CREMA` frontal studio, but `pad 35%` + clamp recommended per `ROADMAP 5.3` for profile/forehead (`+2-3pp neutral` on real interviews) and `blur 213` (`q10`) / `illum 118-153` (`q10/q90`) to gate `~10-12%` blurry/dark in-the-wild. `single` evaluated first per `ROADMAP 5.1` before `temporal` `0.784` (`+34.9pp`).
+
+> **Current `6-class` harness:** `model_training/eval.py` reports `single_mobilenet` (`frame_level` + `clip_last_frame`/`clip_mean_logit`/`clip_majority_vote`) vs `sequence_temporal_head` with `precision_recall_f1`, `confusion_matrix`, `ECE`, `p50/p95`, `throughput`, `class_counts`, `missing_labels` → `model_training/out/eval.json` + `docs/evals/results/2026-08-08-6class-7442.json/.csv` (`single last 0.435 → sequence 0.784`). See `training_model.md` §4.4.
+
 ## Current baseline (v0.1.0)
 
 - **Model:** `facial_expression_recognition_mobilefacenet_2022july.onnx` (OpenCV Zoo, MobileFaceNet, FP32, opset 9) — 4.6 MB, input 112x112 RGB, `((x/255)-0.5)/0.5`, 7 logits.

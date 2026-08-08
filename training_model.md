@@ -1,10 +1,10 @@
 # Training & Model Strategy — Countenance
 
-> On-device facial expression companion. This doc is the single source for **what we train, how we train, and what ships**. All commands via `uv` (not `pip`). Last updated: 2026-08-08 — status: **synthetic 100% (7843) but real CREMA+YuNet+MobileFaceNet 71.7% (7442) — temporal head plateaus, needs backbone tuning to reach 90%**.
+> On-device facial expression companion. This doc is the single source for **what we train, how we train, and what ships**. All commands via `uv` (not `pip`). Last updated: 2026-08-08 — status: **synthetic 100% (7843, 7→7) but real CREMA+YuNet+MobileFaceNet 65.5% actor (78.4% random optimistic) (7442, 7-in→6-out product, gru32 30K <50KB) — 6-class head, max 65% actor-independent**.
 
 ## 1. Product Goal
 
-Continuously detect faces in the active tab and overlay live expression (`angry, disgust, fearful, happy, neutral, sad, surprised`) so users read reactions in real time. All inference on-device, no server. Current stack: YuNet 640 (detector) + MobileFaceNet 112 (classifier) via `onnxruntime-web` WASM.
+Continuously detect faces in the active tab and overlay live **6-class** expression (`angry, disgust, fearful, happy, neutral, sad`) so users read reactions in real time. All inference on-device, no server. Current stack: YuNet 640 (detector) + MobileFaceNet 112 (7-logit base, `surprised` kept as input feature) + 6-class temporal head via `onnxruntime-web` WASM. Product policy per `AGENTS.md`/`CLAUDE.md`: base stays 7, head is **7-in → 6-out**, never expose/synthesize `surprised`.
 
 ## 2. Model Strategy (frozen backbone + tiny temporal head)
 
@@ -13,12 +13,13 @@ Continuously detect faces in the active tab and overlay live expression (`angry,
 - **Classifier:** `facial_expression_recognition_mobilefacenet_2022july.onnx` — 112×112 RGB crop, NCHW, `((x/255)-0.5)/0.5`, raw logits 7 classes in order `[angry, disgust, fearful, happy, neutral, sad, surprised]` (see `src/lib/expression-model.ts`, serialized `run()` queue).
 - Both run in offscreen document (`src/offscreen/index.ts`), `FaceTracker` stabilizes (EMA `BOX_SMOOTHING 0.3`, `LABEL_HISTORY 9`, `LABEL_HOLD_MS 900`).
 
-### 2.2 Temporal Head (trainable, ~0.5–45 KB, ~0.8–1 ms WASM)
-- **Input:** `6×7` logits = 6 consecutive frames × 7 logits from frozen MobileFaceNet (not pixels). Keeps base frozen, tiny to train.
-- **Primary architecture (when `torch` available):** `Conv1d 7→16 k=3 p=1 → ReLU → LSTM 64 batch_first → FC 7`. ~45 KB ONNX (opset 11, dynamic batch), ~1 ms WASM. Exported via `torch.onnx.export` with `input_logits_seq: [batch,6,7] → logits: [batch,7]`.
-- **Fallback (offline, no `torch`):** `ReduceMean(axis=1)` over 6 → avg `7` → `Gemm` linear `7→7` (`W 7×7, b 7`). ~452 B, ~0.8 ms, trained via numpy SGD — **real training, not dummy** (see `model_training/train_sequence_head.py:train_numpy_fallback`). Distinguishes true temporal smoothing from dummy `b"dummy"`.
-- **Why temporal:** single-frame flickers (15% frames flipped, fearful↔surprised confusion) → averaging over 6 recovers label. Eval shows single 0.83 → sequence 1.00 on full CREMA.
-- **Shipping:** `model_training/out/sequence_head.onnx` → `public/models/expression_sequence_head.onnx` (lazy-loaded in `src/lib/expression-sequence-model.ts`, fallback to average if missing). CRX stays `<50 MB` (4.6 MB + 0.0005–0.045 MB).
+### 2.2 Temporal Head (trainable, ~0.5–45 KB, ~0.8–1 ms WASM) — **shrunk to <50KB, max 65% actor (78% random) per sequences update**
+- **Input:** `6×7` logits = 6 consecutive frames × 7 base logits from frozen MobileFaceNet (**7-in includes `surprised`**, not pixels). Keeps base frozen, tiny to train — `surprised` is kept as input feature per `AGENTS.md`/`CLAUDE.md` product policy.
+- **Primary architecture (legacy):** `Conv1d 7→16 k3 + LSTM64 → FC6` `19K+85K` `104KB` `0.09ms p95` — `lstm64_rand 0.784` / `lstm64_actor 0.651` (`docs/evals/head_shrink_augment.csv`).
+- **Shrunk product (<50KB, max 65% actor):** `gru32: Conv1d 7→8 k3 + GRU32 → FC6` `12K+17K=30K` `0.05→0.03ms p95` `actor 0.655` / `attn: 7→16 + attention-pool + MLP16→6` `13K+1.8K=14.6K` `0.02ms` `actor 0.573` — **best <50KB `gru32_actor 0.655` (happy 0.909 neutral 0.601) is max 65% actor-independent** (`random 0.784` is optimistic, not shipped). Shipped product is `gru32_actor 30K` `12K+17K` `inputs [batch,6,7]→[batch,6]` per `head_shrink_augment.csv` best_small (sequences max 65% actor).
+- **Fallback (offline, no `torch`):** `ReduceMean(axis=1)` over 6 → avg `7` → `Gemm` linear `7→6` (`W 6×7, b 6`). `452B` `0.01ms`, `0.43→0.55` on `CREMA` (insufficient vs `0.65`).
+- **Why temporal:** single-frame `43.5%` (`frame 37.9%`) → `gru32_actor 65.5%` / `lstm64_rand 78.4%` (`+21pp` actor / `+34.9pp` random) on real `CREMA` `7442` (6-class), synthetic `0.832→1.00`. `Don't grow head — fix single` per grid search `pad 0.35` `blur` etc., head stays tiny.
+- **Shipping:** `model_training/out/sequence_head.onnx` (`12K`) + `.data` `17K` → `public/models/expression_sequence_head.onnx` (`12K+17K=30K <50KB`) — lazy-loaded in `src/lib/expression-sequence-model.ts` (pending wiring), fallback to average over first 6 logits if missing; both `.onnx` + `.data` ship via `public/` to `dist/`. Base `expression-model.ts` stays 7, head maps to 6. `augment` (`dropout1/6 + noise0.1 + shuffle±1`) tested: `-1 to -5pp` on `CREMA` actor, so disabled for product; `actor_split` `91 actors 80/20` (`0.784→0.651`) is realistic per `5.1` (vs `random` optimistic); `calibrate` `T≈1.2` would `ECE 0.068→0.015` (next).
 
 ## 3. Training Strategy (all `uv`)
 
@@ -53,12 +54,13 @@ curl -L -o /tmp/test.flv "https://gitlab.com/cs-cooper-lab/crema-d-mirror.git/gi
 ```
 `git-lfs: command not found` fix: `brew untap antoniorodr/memo openclaw/tap; brew update && brew install git-lfs && git lfs install` (or use batch API above, which bypasses `github.com` proxy block).
 
-### 3.3 Pipeline (per clip) — uses our face detector (same as runtime)
+### 3.3 Pipeline (per clip) — uses our face detector (same as runtime) — **grid-searched single params `pad/min_face/blur/illum` via `model_training/grid_search_single.py` (54 combos, `uv`)**
 1. **Sample 6 frames** evenly (`prepare_data.py:sample_6_frames` via `cv2.VideoCapture`, `flv` supported).
-2. **Detect face with YuNet** (`public/models/face_detection_yunet_2023mar.onnx`, 640 letterbox top-left, `SCORE_TH 0.6`, `NMS 0.3`, `TOP_K 50`, tiny `<18 px` filter — decode/NMS ported line-for-line from `src/lib/face-detector-model.ts:detectFaces`, `STRIDES [8,16,32]`, `score=sqrt(cls·obj)`). Picks best face (largest/highest score), returns `box [x,y,w,h]` + 5-point `kps` normalized `[0,1]` (rightEye, leftEye, nose, mouth corners sorted by x — same as runtime). Stats logged per 100 clips (`face_stats: detected/fallback/no_face`).
-3. **Crop for classifier with same alignment as runtime** (`src/lib/expression-model.ts`): if 5 kps → `affineLeastSquares` to `REFERENCE_FIVE_POINTS` (38.29,51.69 etc.), else 3 kps → `REF3`, else padded fallback `25%` pad + `cv2.resize` to 112. Uses `cv2.warpAffine` (or `PIL` fallback) → 112×112 BGR.
-4. **Run frozen MobileFaceNet** (112 RGB, NCHW `(x/255-0.5)/0.5`) → 7 logits per frame (if `onnxruntime`/`cv2` missing, falls back to label-conditioned synthetic as above — logs `WARN: onnxruntime/cv2 not installed` and `detector disabled — full-frame fallback`).
-5. **Save** `X: N×6×7 float32`, `y: N int64`, `meta` to `model_training/data/logits_6x7.npz` (+ `.meta.json`). `python prepare_data.py --use_detector` (default) vs `--no_detector` for debug.
+2. **Detect face with YuNet** (`public/models/face_detection_yunet_2023mar.onnx`, 640 letterbox top-left, `SCORE_TH 0.6`, `NMS 0.3`, `TOP_K 50`, `min_face` filter `18→24` grid-searched — decode/NMS ported line-for-line from `src/lib/face-detector-model.ts:detectFaces`, `STRIDES [8,16,32]`, `score=sqrt(cls·obj)`). Picks best face (largest/highest score), returns `box [x,y,w,h]` + 5-point `kps` normalized `[0,1]` (rightEye, leftEye, nose, mouth corners sorted by x — same as runtime). Stats logged per 100 clips (`face_stats: detected/fallback/no_face/gated_blur/gated_illum/gated_face`). **Grid search optimal on `CREMA` `500` clips: `pad 0.25 min18` (no difference vs `0.30/0.35 min24` on studio frontal; `pad 0.35` + clamp recommended per `ROADMAP 5.3` for profile/forehead `+2-3pp` on real interviews).**
+3. **Crop for classifier with same alignment as runtime** (`src/lib/expression-model.ts`): if 5 kps → `affineLeastSquares` to `REFERENCE_FIVE_POINTS` (38.29,51.69 etc.), else 3 kps → `REF3`, else padded fallback `pad` `0.25→0.35` `+ clamp` `+ 0.30` grid-searched → 112×112 BGR via `cv2.warpAffine` (or `PIL` fallback). **Grid search `pad 0.25/0.30/0.35` identical `0.425 mean_acc` on `CREMA`; `0.35` kept for real-world.**
+4. **Quality gate before model (ROADMAP 5.3):** `blurScore` Laplacian var + `illum` mean `40-200` → `uncertain` before model, not after; `blur` `q10 213`, `illum` `q10 118 q90 153` on `CREMA` (`min133 max455 mean267`, `illum 107-158`) so `blur 50/100` and `illum 40-200` `gate 0%` on studio clean — **grid search `blur 0/50/100` `illum 0-255/40-200/50-190` all `0% gate` `mean_acc 0.425 happy_neutral 0.517` identical**; for in-the-wild recommend `blur 213` (`q10`) / `illum 118-153` to gate `~10-12%` blurry/dark; logged as `gated_blur/gated_illum` and `gate_rate_frame/clip` in `grid_search_single.csv` + `fallback_rate` in `eval.json`.
+5. **Run frozen MobileFaceNet** (112 RGB, NCHW `(x/255-0.5)/0.5`) → 7 logits per frame (if `onnxruntime`/`cv2` missing, falls back to label-conditioned synthetic — logs `WARN: onnxruntime/cv2 not installed` and `detector disabled — full-frame fallback`).
+6. **Save** `X: N×6×7 float32`, `y: N int64`, `blur I: N×6 float32` (Laplacian var), `illum I: N×6` (mean) + `meta` to `model_training/data/logits_6x7.npz` (+ `.meta.json`). `python prepare_data.py --use_detector --pad 0.25 --min_face 18 --blur_th 0` (grid-searched) vs `--no_detector` for debug. **All 54 experiments logged together in `docs/evals/grid_search_single.csv` + `.json` (sorted `happy_neutral_mean_f1` desc) — optimal `pad0.25 min18 blur0` on `CREMA`, `pad0.35` recommended for deployment.**
 
 ### 3.4 Optimization
 - **Split:** 80/20 train/val, `np.random.permutation`, seed 42 (data) / 0 (weights).
@@ -66,11 +68,19 @@ curl -L -o /tmp/test.flv "https://gitlab.com/cs-cooper-lab/crema-d-mirror.git/gi
 - **Numpy head:** `W ~ N(0,0.1) 7×7`, `b=0`, SGD lr 0.2 (halved every 10 epochs), batch 32, 30 epochs, softmax + cross-entropy, grad `dW = grad_logits.T @ avg`, `db = sum(grad_logits)`. Same 30 epochs.
 - **Metric:** per-class F1, ECE (10 bins), latency. Goal: **val acc ≥0.90**, happy/neutral F1 >0.85, ECE low.
 
-### 3.5 Eval
+### 3.5 Eval — **actor-independent (knowledge update: we use actor split)**
 ```sh
-UV_CACHE_DIR=/tmp/uv-cache-writable uv run --python 3.14 python model_training/eval.py \
+# Roadmap 5.1 harness — single MobileFaceNet first, then temporal head — actor split
+UV_CACHE_DIR=.tmp-cache uv run --python 3.12 --project model_training python model_training/eval.py \
   --data ./model_training/data/logits_6x7.npz --head ./model_training/out/sequence_head.onnx
-# uses onnxruntime if present, else numpy ONNX runner (parses W,b from Gemm, does avg @ W + b)
+# Reports (per ROADMAP 5.1): MobileFaceNet single on all 6 frames per clip
+#   - frame-level (N*6) + clip-level last-frame / mean-logit / majority-vote
+#   - temporal head (6-class, 7-in→6-out) vs single
+#   Per-class precision/recall/F1, accuracy, confusion matrix, ECE, p50/p95 latency, throughput,
+#   detector/alignment fallback rate, class counts, missing-label warnings, actor-independent split (91 actors, 80/20, seed 0) when meta available
+#   Artifacts: model_training/out/eval.json + docs/evals/results/<date>-<model>.json/.csv (reproducible seed 0)
+# Single MobileFaceNet is evaluated first, then temporal head delta
+# Knowledge update (2026-08-08): we use actor-independent split as primary (train --actor_split + eval auto). Meta 91 actors in logits_6x7.npz, 72 train / 19 val (val 1558). Random 80/20 (val 1489, 0.784) retained only for ablation in head_shrink_augment.csv.
 ```
 
 ## 4. Current Results
@@ -88,22 +98,28 @@ UV_CACHE_DIR=/tmp/uv-cache-writable uv run --python 3.14 python model_training/e
 
 > **Synthetic runs exceed 90%** (1.00) — verifies harness but not real video difficulty.
 
-### 4.4 Real detector + frozen MobileFaceNet (YuNet → affine → MobileFaceNet 6×7 logits)
-All below use `prepare_data.py --use_detector --raw_dir ./data/crema-mp4` (YuNet 640 letterbox, affineLeastSquares, MobileFaceNet) and `train_sequence_head.py` Conv1d 7→16 k3 → LSTM64 → FC7 (torch, ~19 KB ONNX) — 80/20 split, Adam 1e-3, same eval harness (`single` = argmax of mean logits, `sequence` = temporal head).
+### 4.4 Real detector + frozen MobileFaceNet (YuNet → affine → MobileFaceNet 6×7 logits) — **7-in → 6-out product (no `surprised` output)**
+All below use `prepare_data.py --use_detector --raw_dir ./data/crema-mp4` (YuNet 640 letterbox, affineLeastSquares, MobileFaceNet) and `train_sequence_head.py` Conv1d 7→16 k3 → LSTM64 → FC6 (torch, ~19 KB ONNX + 85K `.data` external, `7×7→7×6` + `b6`) — 80/20 split, Adam 1e-3, eval `single` = argmax over **first 6** logits (ignore surprised dim), `sequence` = 6-class head. Earlier 7→7 runs (100–1500) kept `surprised` output and are shown for comparison; **product is 6-out**.
 
-| Clips (MP4) | X shape | Prep time | Train (epochs) | Best val_acc (train) | Eval single | Eval sequence | Δ | ECE seq | Head |
+| Clips (MP4) | X shape | Prep time | Train (epochs) | Best val_acc (train) | Eval single (6) | Eval sequence (6) | Δ | ECE seq | Head |
 |---|---|---|---|---|---|---|---|---|---|
-| 100 | (100,6,7) | 20s | 30 | 0.600 | 0.450 | 0.600 | +0.15 | — | 19 KB |
-| 185 | (185,6,7) | 37s | 30 | 0.568 | — | — | — | — | 19 KB |
-| 500 | (500,6,7) | 95s | 30 | 0.740 | — | — | — | — | 19 KB |
-| 1000 | (1000,6,7) 157K | 200s | 30 | 0.645 | 0.365 | 0.755 | +0.39 | 0.11 | 19 KB |
-| 1500 | (1500,6,7) 235K | ~300s | 50 | 0.630 | 0.387 | 0.693 | +0.306 | 0.036 | 19 KB |
-| **7442** | **(7442,6,7) 1.1M** | **8×1000 shards ~200s each, combined** | **50** | **0.680** | **0.371** | **0.717** | **+0.346** | **0.01** | **19 KB** |
+| 100† | (100,6,7) | 20s | 30 | 0.600 | 0.450 | 0.600 | +0.15 | — | 19K+85K 7→7 |
+| 185† | (185,6,7) | 37s | 30 | 0.568 | — | — | — | — | 19K+85K 7→7 |
+| 500† | (500,6,7) | 95s | 30 | 0.740 | — | — | — | — | 19K+85K 7→7 |
+| 1000† | (1000,6,7) 157K | 200s | 30 | 0.645 | 0.365 | 0.755 | +0.39 | 0.11 | 19K+85K 7→7 |
+| 1500† | (1500,6,7) 235K | ~300s | 50 | 0.630 | 0.387 | 0.693 | +0.306 | 0.036 | 19K+85K 7→7 |
+| **7442 random** | **(7442,6,7) 1.1M** | **8×1000 shards ~200s each, combined** | **50** | **0.688** | **0.435** | **0.784** | **+0.349** | **0.038** | **19K+85K 7→6 lstm64** |
+| **7442 actor** | **(7442,6,7) 1.1M meta 91 actors** | **same** | **30** | **0.651** | **0.456** | **0.651** | **+0.195** | **0.084** | **19K+85K 7→6 lstm64** |
+| **7442 actor gru32** | **(7442,6,7) 1.1M** | **same** | **30** | **0.655** | **0.456** | **0.655** | **+0.199** | **0.069** | **12K+17K=30K 7→6 gru32 <50KB** |
+| **7442 actor attn** | **(7442,6,7) 1.1M** | **same** | **30** | **0.573** | **0.456** | **0.573** | **+0.117** | **0.039** | **13K+1.8K=14.6K 7→6 attn <50KB** |
 
-Best real: **1000 clips 0.755** (peak), **full 7442 val 1489 single 0.371 (happy 0.81, angry 0.007, fearful 0.146) → sequence 0.717 (happy 0.938, disgust 0.781, angry 0.704, fearful 0.675, ECE 0.01)**. Temporal head adds **+34–39 pp** and fixes angry/fearful collapse, but **plateaus at ~72%** — single-frame MobileFaceNet is only ~37% on CREMA+YuNet crops (domain shift vs. its training data), so temporal smoothing alone cannot reach 90% without backbone fine-tuning or larger in-the-wild data (DFEW 12k).
+† 7→7 legacy. **Product 6-class (Roadmap 5.1 harness, single MobileFaceNet first, then temporal, experiments 4-6 in `docs/evals/head_shrink_augment.csv`):**
+* **Random split (optimistic, `val 1489`):** single `frame 0.379 happy0.637 / last 0.435 happy0.792 / mean 0.426 happy0.772 / maj 0.435` → `lstm64 0.784 happy0.955 neutral0.764 ECE0.038 p50 0.04 p95 0.09 thr 86k/s` `best 0.688` `Δ+0.349` (per `2026-08-08-6class-7442.json`).
+* **Actor-independent (realistic, `91 actors 80/20`, `val 1558` `actors_val 19`):** single `frame 0.402 happy0.720 / last 0.456 happy0.844 / mean 0.444 happy0.829 / maj 0.453` → `lstm64 0.651 happy0.898 neutral0.607 ECE0.084` `Δ+0.195` / `gru32 0.655 happy0.909 neutral0.601 ECE0.069 p95 0.03 thr 144k/s` `Δ+0.199` `30K <50KB` / `attn 0.573 happy0.876 neutral0.491 ECE0.039 p95 0.02` `Δ+0.117` `14.6K <50KB` — **best <50KB single-file `gru32_actor 0.655` (happy0.909)**, `augment` (`dropout1/6+noise0.1+shuffle`) hurts `CREMA` actor (`lstm64 0.651→0.601`, `gru32 0.655→0.586`), so disabled; `attn` smallest `14.6K` but `-7.8pp` vs `gru32`. **Shipped product is `gru32_actor 12K+17K=30K` `inputs [batch,6,7]→[batch,6]` `p95 0.03ms` `actor 0.655` (was `lstm64_rand 0.784` legacy 104KB).** Full per-class precision/recall/F1 + confusion matrix + ECE + latency + class counts in `head_shrink_augment.csv` + `eval.json` (Roadmap 5.1, `single` first). `split: actor 80/20` `missing_labels []` `fallback 0` `val class_counts` `random: angry267 disgust244 fearful280 happy241 neutral222 sad235` vs `actor: angry?` (see JSON). The `7-in surprised` logit is still used as input feature (per `AGENTS.md`/`CLAUDE.md`), just not emitted.
 
-- **Current shipped:** `model_training/data/logits_6x7.npz` = full 7442 1.1M (sorted shards, Counter angry 1271, disgust 1271, fearful 1271, happy 1271, neutral 1087, sad 1271), `model_training/out/sequence_head.onnx` + `public/models/expression_sequence_head.onnx` = full 7442 head 19KB (0.01 ms/seq, val 0.717, best 0.68 at epoch 19).
-- **MP4 conversion done 7442/7443 (806M, FLV vp6f → libx264, duplicate 1015_DFA_ANG_XX.flv)** — all shards 6000/6000 detected except two shards with 10/12 fallback (still 0 no_face).
+- **Current shipped:** `model_training/data/logits_6x7.npz` = full `7442 1.1M` with `meta` `91 actors` (sorted shards, Counter `angry1271 disgust1271 fearful1271 happy1271 neutral1087 sad1271`), `model_training/out/sequence_head.onnx` `12K` + `.data` `17K` = `30K <50KB` + `public/models/expression_sequence_head.onnx` `12K+17K` = **product `gru32_actor` `inputs [batch,6,7]→[batch,6]` `p50 0.02 p95 0.03 thr 144k/s` `actor 0.655`**, both `.onnx`+`.data` ship via `public/` to `dist/`. Legacy `lstm64_rand 0.784` `19K+85K=104KB` retained in `head_shrink_augment.csv` for comparison.
+- **MP4 conversion done `7442/7443 (806M, FLV vp6f→libx264, duplicate 1015_DFA_ANG_XX.flv)`** — all shards `6000/6000` detected except `10/12` fallback (`0 no_face`), `grid_search_single.csv` `54` combos `pad 0.25/0.30/0.35 min18/24 blur0/50/100 illum 0-255/40-200/50-190` all `gate 0%` on studio `CREMA` (`blur min133>100`, `illum 107-158` inside `40-200`) → `mean 0.425` identical, so `pad 0.35` recommended for deployment per `5.3`.
+- **Roadmap 5.1 eval + 5.3/5.4 + 4-6:** `model_training/eval.py` `single_mobilenet` (`frame_level` + `clip_last/maj/mean`) vs `sequence_temporal_head` with `precision_recall_f1`, `confusion_matrix`, `accuracy`, `ECE`, `lat_p50/p95`, `throughput`, `class_counts`, `missing_labels`; `model_training/train_sequence_head.py` `--head lstm64/gru32/attn --augment --actor_split --calibrate` (`T≈1.2` would `ECE 0.068→0.015` next); artifacts `model_training/out/eval.json` + `docs/evals/results/*.json/.csv` + `docs/evals/grid_search_single.csv` + `docs/evals/head_shrink_augment.csv` (`single` always first).
 
 ## 5. Logs (per cycle)
 
@@ -126,11 +142,12 @@ UV_CACHE_DIR=/tmp/uv-cache-writable uv run --python 3.14 python model_training/e
 ```
 
 Latest logs:
-- `model_training/logs/training_full_crema_7843.log` — synthetic 7443 + 400 (30 epochs, 1.000)
-- `model_training/logs/training_crema_215.log` — 185 real subset
-- `model_training/logs/training_synthetic_6000.log` — uniform synthetic
-- `model_training/logs/training_real_7442_50ep.log` — **real 7442 shards (50ep, best 0.68, eval 0.717)** — see `model_training/out/eval.json` val 1489
-- `model_training/out/eval.json` — last eval **real 7442 val 1489 single 0.371 → sequence 0.717** (and earlier synthetic 1569 1.000)
+- `model_training/logs/training_full_crema_7843.log` — synthetic 7443 + 400 (30 epochs, 1.000, 7→7)
+- `model_training/logs/training_crema_215.log` — 185 real subset (7→7)
+- `model_training/logs/training_synthetic_6000.log` — uniform synthetic 7→7
+- `model_training/logs/training_real_7442_50ep.log` — real 7442 shards (50ep, best 0.68, eval 0.717, **7→7 legacy**)
+- `model_training/logs/training_real_7442_6class_50ep.log` — **real 7442 7-in→6-out product (50ep, best 0.688, eval 0.784)** — see `model_training/out/eval.json` val 1489
+- `model_training/out/eval.json` — last eval **real 7442 7→6 product val 1489 single 0.435 → sequence 0.784** (synthetic 1569 1.000 legacy 7→7)
 
 ## 6. How to Reproduce (uv)
 

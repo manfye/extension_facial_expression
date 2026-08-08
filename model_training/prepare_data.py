@@ -18,8 +18,10 @@ except ImportError:
     HAS_ORT = False
     print("WARN: onnxruntime/cv2 not installed — will generate dummy logits. Install: uv sync (onnxruntime, opencv-python)")
 
-LABELS = ["angry", "disgust", "fearful", "happy", "neutral", "sad", "surprised"]
+LABELS = ["angry", "disgust", "fearful", "happy", "neutral", "sad", "surprised"]  # base 7 (frozen MobileFaceNet)
 LABEL2IDX = {l: i for i, l in enumerate(LABELS)}
+PRODUCT_LABELS = ["angry", "disgust", "fearful", "happy", "neutral", "sad"]  # product 6-class head: 7-in → 6-out, no surprised
+PRODUCT_LABEL2IDX = {l: i for i, l in enumerate(PRODUCT_LABELS)}
 
 # YuNet constants (match src/lib/face-detector-model.ts)
 YUNET_INPUT = 640
@@ -66,7 +68,7 @@ def nms(dets):
         kept.append(cand)
     return kept
 
-def detect_faces_yunet(sess, frame):
+def detect_faces_yunet(sess, frame, min_face_size=18):
     """frame: BGR HWC uint8, returns list of (box [x,y,w,h] in frame coords, kps 5x2 normalized, score)"""
     if sess is None:
         h,w=frame.shape[:2]
@@ -157,8 +159,8 @@ def detect_faces_yunet(sess, frame):
                     box=[x1/scale, y1/scale, w/scale, h/scale]  # in frame coords
                     dets.append((box, kp_raw, score))
         dets=nms(dets)
-        # filter tiny faces <18 px
-        dets=[d for d in dets if min(d[0][2],d[0][3])>=18]
+        # filter tiny faces (ROADMAP 5.2 min_face_size)
+        dets=[d for d in dets if min(d[0][2],d[0][3])>=min_face_size]
         if not dets:
             h,w=frame.shape[:2]
             return [([0,0,w,h], None, 0.5)]
@@ -173,6 +175,8 @@ def detect_faces_yunet(sess, frame):
                 out=[]
                 for f in faces:
                     x,y,w,h,score=f[0],f[1],f[2],f[3],f[14]
+                    if min(w,h) < min_face_size:
+                        continue
                     # f[4:14] are 5 keypoints x,y
                     kps=[[f[4],f[5]],[f[6],f[7]],[f[8],f[9]],[f[10],f[11]],[f[12],f[13]]]
                     # normalize
@@ -216,15 +220,30 @@ def warp_affine_frame(frame, M, size=112):
     # M: 2x3 affine
     return cv2.warpAffine(frame, M, (size,size), borderValue=(0,0,0))
 
-def crop_for_classifier(frame, box, kps, use_detector=True):
+def blur_score(crop112):
+    # Laplacian variance on grayscale 112x112, higher = sharper
+    try:
+        gray = cv2.cvtColor(crop112, cv2.COLOR_BGR2GRAY)
+        return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    except: return 0.0
+
+def illum_score(crop112):
+    try:
+        gray = cv2.cvtColor(crop112, cv2.COLOR_BGR2GRAY)
+        return float(gray.mean())
+    except: return 0.0
+
+def crop_for_classifier(frame, box, kps, use_detector=True, pad_ratio=0.25):
     """frame: BGR, box [x,y,w,h] in frame coords, kps 5x2 normalized or None -> returns 112x112 BGR crop"""
     if not use_detector or kps is None or len(kps)<5:
-        # fallback padded crop (25% pad as in expression-model.ts)
+        # fallback padded crop with clamp (ROADMAP 5.3 pad 25%->35%)
         h0,w0=frame.shape[:2]
         x,y,w,h=box
-        pad_w=w*0.25; pad_h=h*0.25
+        pad_w=w*pad_ratio; pad_h=h*pad_ratio
         ex=max(0, x-pad_w/2); ey=max(0, y-pad_h/2)
+        # clamp to frame
         ew=min(w0-ex, w+pad_w); eh=min(h0-ey, h+pad_h)
+        ew=max(1, ew); eh=max(1, eh)
         if ew<=0 or eh<=0:
             return cv2.resize(frame, (112,112))
         crop=frame[int(ey):int(ey+eh), int(ex):int(ex+ew)]
@@ -258,19 +277,22 @@ def preprocess_for_classifier(crop112):
     img=np.transpose(img,(2,0,1))
     return np.expand_dims(img,0).astype(np.float32)
 
-def infer_logits_with_detector(det_sess, cls_sess, frame, use_detector=True):
+def infer_logits_with_detector(det_sess, cls_sess, frame, use_detector=True, pad_ratio=0.25, min_face_size=18):
     if cls_sess is None:
-        return np.random.randn(7).astype(np.float32)
+        return np.random.randn(7).astype(np.float32), (None,None,0.0,0.0,0)
     # detect
-    dets=detect_faces_yunet(det_sess, frame)
+    dets=detect_faces_yunet(det_sess, frame, min_face_size=min_face_size)
     # pick best face (highest score, or largest if tie)
     dets=sorted(dets, key=lambda x: (x[2], x[0][2]*x[0][3]), reverse=True)
     box,kps,score=dets[0]
-    # if no face or low score, still use fallback crop
-    crop112=crop_for_classifier(frame, box, kps, use_detector=use_detector)
+    # if no face or low score, still use fallback crop with pad_ratio
+    crop112=crop_for_classifier(frame, box, kps, use_detector=use_detector, pad_ratio=pad_ratio)
+    # quality gate metrics (ROADMAP 5.3): blur Laplacian var + illum mean, computed before model
+    bscore = blur_score(crop112)
+    iscore = illum_score(crop112)
     inp=preprocess_for_classifier(crop112)
     out=cls_sess.run(None, {cls_sess.get_inputs()[0].name: inp})[0]
-    return out[0].astype(np.float32), (box,kps,score)
+    return out[0].astype(np.float32), (box,kps,score,bscore,iscore)
 
 def sample_6_frames(video_path):
     if not HAS_ORT:
@@ -300,6 +322,11 @@ def main():
     ap.add_argument("--use_detector", action="store_true", help="use YuNet to crop face before classifier (same as runtime)")
     ap.add_argument("--no_detector", dest="use_detector", action="store_false")
     ap.set_defaults(use_detector=True)
+    ap.add_argument("--pad", type=float, default=0.25, help="fallback pad ratio 0.25-0.40 (ROADMAP 5.3 25%%->35%%)")
+    ap.add_argument("--min_face", type=int, default=18, help="min face size px (ROADMAP 5.2)")
+    ap.add_argument("--blur_th", type=float, default=0, help="Laplacian var threshold; <th gated as uncertain (0=disable)")
+    ap.add_argument("--illum_low", type=float, default=0, help="illum mean low gate (0=disable)")
+    ap.add_argument("--illum_high", type=float, default=255, help="illum mean high gate (255=disable)")
     args=ap.parse_args()
 
     raw_dir=Path(args.raw_dir)
@@ -322,7 +349,7 @@ def main():
         clips=clips[args.offset:]
     if args.max_clips:
         clips=clips[:args.max_clips]
-    print(f"[prepare] dataset={args.dataset} raw_dir={raw_dir} clips={len(clips)}/{orig_total} offset={args.offset} max_clips={args.max_clips} use_detector={args.use_detector}")
+    print(f"[prepare] dataset={args.dataset} raw_dir={raw_dir} clips={len(clips)}/{orig_total} offset={args.offset} max_clips={args.max_clips} use_detector={args.use_detector} pad={args.pad} min_face={args.min_face} blur_th={args.blur_th} illum=[{args.illum_low},{args.illum_high}]")
 
     det_sess=load_detector(args.detector) if args.use_detector else None
     cls_sess=load_classifier(args.model)
@@ -332,7 +359,8 @@ def main():
         print("[prepare] detector disabled — full-frame fallback (not same as runtime)")
 
     X,y,meta=[],[],[]
-    face_stats={"detected":0,"fallback":0,"no_face":0}
+    blur_scores, illum_scores = [], []  # per-frame quality (ROADMAP 5.3) for grid search reuse
+    face_stats={"detected":0,"fallback":0,"no_face":0, "gated_blur":0, "gated_illum":0, "gated_face":0}
 
     for clip in clips:
         low=clip.lower()
@@ -358,11 +386,21 @@ def main():
             frames=sample_6_frames(clip)
 
         logits_seq=[]
+        blur_seq=[]; illum_seq=[]
         for fr in frames:
             if fr is None or fr.size==0:
                 fr=np.zeros((112,112,3),dtype=np.uint8)
             if args.use_detector and det_sess is not None and HAS_ORT:
-                logits, (box,kps,score)=infer_logits_with_detector(det_sess, cls_sess, fr, use_detector=True)
+                logits, (box,kps,score,bscore,iscore)=infer_logits_with_detector(det_sess, cls_sess, fr, use_detector=True, pad_ratio=args.pad, min_face_size=args.min_face)
+                # min_face gate counted in detect_faces_yunet; here also count gated_face
+                if min(box[2], box[3]) < args.min_face:
+                    face_stats["gated_face"]+=1
+                # quality gate before model (ROADMAP 5.3) — count but still classify for logging; eval will gate
+                if args.blur_th>0 and bscore < args.blur_th:
+                    face_stats["gated_blur"]+=1
+                if (args.illum_low>0 and iscore < args.illum_low) or (args.illum_high<255 and iscore > args.illum_high):
+                    face_stats["gated_illum"]+=1
+                blur_seq.append(bscore); illum_seq.append(iscore)
                 if score>=SCORE_TH:
                     face_stats["detected"]+=1
                 else:
@@ -370,11 +408,9 @@ def main():
                     if score<0.3:
                         face_stats["no_face"]+=1
             else:
-                # old path: full-frame
                 if cls_sess is None:
                     logits=np.random.randn(7).astype(np.float32)
                 else:
-                    # simple resize fallback
                     crop=cv2.resize(fr, (112,112)) if HAS_ORT else np.zeros((112,112,3),dtype=np.uint8)
                     if HAS_ORT:
                         inp=preprocess_for_classifier(crop)
@@ -382,18 +418,23 @@ def main():
                         logits=out[0].astype(np.float32)
                     else:
                         logits=np.random.randn(7).astype(np.float32)
+                blur_seq.append(0.0); illum_seq.append(0.0)
             logits_seq.append(logits)
         X.append(np.stack(logits_seq))
+        blur_scores.append(np.array(blur_seq, dtype=np.float32))
+        illum_scores.append(np.array(illum_seq, dtype=np.float32))
         y.append(LABEL2IDX[label])
-        meta.append({"clip": clip, "label": label})
+        meta.append({"clip": clip, "label": label, "pad": args.pad, "min_face": args.min_face})
 
         if len(X)%100==0:
             print(f"  {len(X)}/{len(clips)} {face_stats}")
 
     X=np.stack(X).astype(np.float32) if X else np.zeros((0,6,7),dtype=np.float32)
+    B=np.stack(blur_scores).astype(np.float32) if blur_scores else np.zeros((0,6),dtype=np.float32)
+    I=np.stack(illum_scores).astype(np.float32) if illum_scores else np.zeros((0,6),dtype=np.float32)
     y=np.array(y,dtype=np.int64)
-    print(f"[prepare] X={X.shape} y={y.shape} -> {out_path} | face_stats {face_stats}")
-    np.savez_compressed(out_path, X=X, y=y, meta=np.array(meta,dtype=object))
+    print(f"[prepare] X={X.shape} y={y.shape} B={B.shape} I={I.shape} -> {out_path} | face_stats {face_stats} | pad {args.pad} min_face {args.min_face} blur_th {args.blur_th} illum [{args.illum_low},{args.illum_high}]")
+    np.savez_compressed(out_path, X=X, y=y, meta=np.array(meta,dtype=object), blur=B, illum=I, face_stats=np.array([face_stats],dtype=object))
     with open(out_path.with_suffix(".meta.json"),"w") as f:
         json.dump(meta[:10], f, indent=2)
     print(f"[prepare] done. Example: X[0]={X[0][0][:3] if len(X)>0 else 'empty'} y[0]={y[0] if len(y)>0 else 'empty'}")

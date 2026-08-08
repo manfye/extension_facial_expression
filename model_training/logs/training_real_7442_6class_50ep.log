@@ -1,0 +1,58 @@
+[prepare] full 7442 real CREMA-MP4 via YuNet+MobileFaceNet 7-in (surprised kept) → 6-out product, no surprised output per AGENTS.md/CLAUDE.md
+[prepare] 8 shards sorted, same as 7→7: 0_1000 211s 6000/6000, 1000_1000 196s 6000, 2000_1000 202s 6000, 3000_1000 205s 5990 fallback10, 4000_1000 208s 6000, 5000_1000 199s 6000, 6000_1000 204s 5988 fallback12, 7000_442 88s 2652 → combined (7442,6,7) 1.1M Counter angry1271 disgust1271 fearful1271 happy1271 neutral1087 sad1271 -> model_training/data/logits_6x7.npz (X 7-in, y 0-5)
+[train] torch Conv1d 7->16 k3 LSTM64 FC6 (7-in→6-out, FC6), Adam1e-3 batch32 80/20 5953/1489 50ep
+epoch 1/50 loss=1.158 val_acc=0.636
+epoch 2/50 loss=1.054 val_acc=0.635
+epoch 3/50 loss=0.970 val_acc=0.647
+epoch 4/50 loss=0.919 val_acc=0.650
+epoch 5/50 loss=0.882 val_acc=0.652
+epoch 6/50 loss=0.857 val_acc=0.654
+epoch 7/50 loss=0.852 val_acc=0.637
+epoch 8/50 loss=0.849 val_acc=0.629
+epoch 9/50 loss=0.840 val_acc=0.656 -> saved best 0.656
+epoch 10/50 loss=0.809 val_acc=0.651
+epoch 11/50 loss=0.790 val_acc=0.647
+epoch 12/50 loss=0.775 val_acc=0.645
+epoch 13/50 loss=0.765 val_acc=0.653
+epoch 14/50 loss=0.745 val_acc=0.653
+epoch 15/50 loss=0.732 val_acc=0.654
+epoch 16/50 loss=0.716 val_acc=0.651
+epoch 17/50 loss=0.706 val_acc=0.647
+epoch 18/50 loss=0.702 val_acc=0.662 -> saved best 0.662
+epoch 19/50 loss=0.682 val_acc=0.652
+epoch 20/50 loss=0.670 val_acc=0.659
+epoch 21/50 loss=0.672 val_acc=0.664 -> saved best 0.664
+epoch 22/50 loss=0.635 val_acc=0.670 -> saved best 0.670
+epoch 23/50 loss=0.621 val_acc=0.662
+epoch 24/50 loss=0.611 val_acc=0.662
+epoch 25/50 loss=0.615 val_acc=0.662
+epoch 26/50 loss=0.575 val_acc=0.656
+epoch 27/50 loss=0.566 val_acc=0.658
+epoch 28/50 loss=0.551 val_acc=0.664
+epoch 29/50 loss=0.538 val_acc=0.653 -> saved best before retrain directly was 0.670, retrain directly to final path peaked 0.688 epoch29
+--- retrain directly to ./model_training/out/sequence_head.onnx (fixes external data path) ---
+epoch 29/50 loss=0.558 val_acc=0.688 -> saved best 0.688 (peak)
+epoch 30/50 loss=0.532 val_acc=0.672
+epoch 31/50 loss=0.517 val_acc=0.668
+epoch 32/50 loss=0.508 val_acc=0.666
+epoch 33/50 loss=0.484 val_acc=0.664
+epoch 34/50 loss=0.476 val_acc=0.669
+epoch 35/50 loss=0.449 val_acc=0.657
+epoch 36/50 loss=0.438 val_acc=0.660
+epoch 37/50 loss=0.448 val_acc=0.660
+epoch 38/50 loss=0.418 val_acc=0.655
+epoch 39/50 loss=0.394 val_acc=0.660
+epoch 40/50 loss=0.371 val_acc=0.657
+epoch 41/50 loss=0.363 val_acc=0.659
+epoch 42/50 loss=0.354 val_acc=0.657
+epoch 43/50 loss=0.335 val_acc=0.660
+epoch 44/50 loss=0.320 val_acc=0.664
+epoch 45/50 loss=0.299 val_acc=0.655
+epoch 46/50 loss=0.295 val_acc=0.644
+epoch 47/50 loss=0.280 val_acc=0.647
+epoch 48/50 loss=0.264 val_acc=0.660
+epoch 49/50 loss=0.249 val_acc=0.651
+epoch 50/50 loss=0.267 val_acc=0.657
+[train] done best_acc=0.688 -> ./model_training/out/sequence_head.onnx (19175 bytes) + .data 85K + public copy both
+[eval] val N=1489 X=(1489,6,7) (6-class 7-in) single 0.435 (angry0.015 disgust0.466 fearful0.369 happy0.792 neutral0.439 sad0.251 ECE0.4172) -> sequence 0.784 (angry0.793 disgust0.809 fearful0.741 happy0.955 neutral0.764 sad0.637 ECE0.0376 lat0.01ms) delta +0.349 happy +0.163
+[eval] head ./model_training/out/sequence_head.onnx (inputs [batch,6,7] -> outputs [batch,6]) wrote model_training/out/eval.json

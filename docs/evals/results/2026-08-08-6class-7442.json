@@ -1,0 +1,700 @@
+{
+  "meta": {
+    "data": "./model_training/data/logits_6x7.npz",
+    "head": "./model_training/out/sequence_head.onnx",
+    "seed": 0,
+    "val_N": 1489,
+    "total_N": 7442,
+    "X_shape": [
+      7442,
+      6,
+      7
+    ],
+    "split": "random-80/20",
+    "actors_val": 0,
+    "class_counts_total": {
+      "angry": 1271,
+      "disgust": 1271,
+      "fearful": 1271,
+      "happy": 1271,
+      "neutral": 1087,
+      "sad": 1271
+    },
+    "class_counts_val": {
+      "angry": 267,
+      "disgust": 244,
+      "fearful": 280,
+      "happy": 241,
+      "neutral": 222,
+      "sad": 235
+    },
+    "missing_labels": [],
+    "fallback_rate": 0.0
+  },
+  "single_mobilenet": {
+    "frame_level": {
+      "acc": 0.379,
+      "f1": {
+        "angry": 0.143,
+        "disgust": 0.448,
+        "fearful": 0.297,
+        "happy": 0.637,
+        "neutral": 0.385,
+        "sad": 0.197
+      },
+      "precision_recall_f1": {
+        "angry": {
+          "precision": 0.526,
+          "recall": 0.083,
+          "f1": 0.143,
+          "support": 1602,
+          "tp": 133,
+          "fp": 120,
+          "fn": 1469
+        },
+        "disgust": {
+          "precision": 0.51,
+          "recall": 0.4,
+          "f1": 0.448,
+          "support": 1464,
+          "tp": 585,
+          "fp": 561,
+          "fn": 879
+        },
+        "fearful": {
+          "precision": 0.495,
+          "recall": 0.212,
+          "f1": 0.297,
+          "support": 1680,
+          "tp": 357,
+          "fp": 364,
+          "fn": 1323
+        },
+        "happy": {
+          "precision": 0.583,
+          "recall": 0.701,
+          "f1": 0.637,
+          "support": 1446,
+          "tp": 1014,
+          "fp": 726,
+          "fn": 432
+        },
+        "neutral": {
+          "precision": 0.253,
+          "recall": 0.806,
+          "f1": 0.385,
+          "support": 1332,
+          "tp": 1073,
+          "fp": 3170,
+          "fn": 259
+        },
+        "sad": {
+          "precision": 0.266,
+          "recall": 0.157,
+          "f1": 0.197,
+          "support": 1410,
+          "tp": 221,
+          "fp": 610,
+          "fn": 1189
+        }
+      },
+      "ece": 0.4616,
+      "confusion_matrix": [
+        [
+          133,
+          167,
+          104,
+          228,
+          926,
+          44
+        ],
+        [
+          60,
+          585,
+          45,
+          122,
+          345,
+          307
+        ],
+        [
+          35,
+          118,
+          357,
+          119,
+          849,
+          202
+        ],
+        [
+          3,
+          45,
+          89,
+          1014,
+          268,
+          27
+        ],
+        [
+          17,
+          48,
+          44,
+          120,
+          1073,
+          30
+        ],
+        [
+          5,
+          183,
+          82,
+          137,
+          782,
+          221
+        ]
+      ],
+      "support": 8934
+    },
+    "clip_last_frame": {
+      "acc": 0.435,
+      "f1": {
+        "angry": 0.015,
+        "disgust": 0.466,
+        "fearful": 0.369,
+        "happy": 0.792,
+        "neutral": 0.439,
+        "sad": 0.251
+      },
+      "precision_recall_f1": {
+        "angry": {
+          "precision": 0.333,
+          "recall": 0.007,
+          "f1": 0.015,
+          "support": 267,
+          "tp": 2,
+          "fp": 4,
+          "fn": 265
+        },
+        "disgust": {
+          "precision": 0.52,
+          "recall": 0.422,
+          "f1": 0.466,
+          "support": 244,
+          "tp": 103,
+          "fp": 95,
+          "fn": 141
+        },
+        "fearful": {
+          "precision": 0.629,
+          "recall": 0.261,
+          "f1": 0.369,
+          "support": 280,
+          "tp": 73,
+          "fp": 43,
+          "fn": 207
+        },
+        "happy": {
+          "precision": 0.697,
+          "recall": 0.917,
+          "f1": 0.792,
+          "support": 241,
+          "tp": 221,
+          "fp": 96,
+          "fn": 20
+        },
+        "neutral": {
+          "precision": 0.291,
+          "recall": 0.892,
+          "f1": 0.439,
+          "support": 222,
+          "tp": 198,
+          "fp": 483,
+          "fn": 24
+        },
+        "sad": {
+          "precision": 0.298,
+          "recall": 0.217,
+          "f1": 0.251,
+          "support": 235,
+          "tp": 51,
+          "fp": 120,
+          "fn": 184
+        }
+      },
+      "ece": 0.4172,
+      "confusion_matrix": [
+        [
+          2,
+          29,
+          15,
+          26,
+          193,
+          2
+        ],
+        [
+          3,
+          103,
+          11,
+          22,
+          41,
+          64
+        ],
+        [
+          1,
+          29,
+          73,
+          14,
+          119,
+          44
+        ],
+        [
+          0,
+          3,
+          4,
+          221,
+          10,
+          3
+        ],
+        [
+          0,
+          2,
+          0,
+          15,
+          198,
+          7
+        ],
+        [
+          0,
+          32,
+          13,
+          19,
+          120,
+          51
+        ]
+      ]
+    },
+    "clip_mean_logit": {
+      "acc": 0.426,
+      "f1": {
+        "angry": 0.103,
+        "disgust": 0.517,
+        "fearful": 0.29,
+        "happy": 0.772,
+        "neutral": 0.422,
+        "sad": 0.237
+      },
+      "precision_recall_f1": {
+        "angry": {
+          "precision": 0.6,
+          "recall": 0.056,
+          "f1": 0.103,
+          "support": 267,
+          "tp": 15,
+          "fp": 10,
+          "fn": 252
+        },
+        "disgust": {
+          "precision": 0.56,
+          "recall": 0.48,
+          "f1": 0.517,
+          "support": 244,
+          "tp": 117,
+          "fp": 92,
+          "fn": 127
+        },
+        "fearful": {
+          "precision": 0.528,
+          "recall": 0.2,
+          "f1": 0.29,
+          "support": 280,
+          "tp": 56,
+          "fp": 50,
+          "fn": 224
+        },
+        "happy": {
+          "precision": 0.712,
+          "recall": 0.842,
+          "f1": 0.772,
+          "support": 241,
+          "tp": 203,
+          "fp": 82,
+          "fn": 38
+        },
+        "neutral": {
+          "precision": 0.277,
+          "recall": 0.887,
+          "f1": 0.422,
+          "support": 222,
+          "tp": 197,
+          "fp": 514,
+          "fn": 25
+        },
+        "sad": {
+          "precision": 0.301,
+          "recall": 0.196,
+          "f1": 0.237,
+          "support": 235,
+          "tp": 46,
+          "fp": 107,
+          "fn": 189
+        }
+      },
+      "ece": 0.3851,
+      "confusion_matrix": [
+        [
+          15,
+          30,
+          17,
+          22,
+          177,
+          6
+        ],
+        [
+          5,
+          117,
+          5,
+          21,
+          41,
+          55
+        ],
+        [
+          5,
+          20,
+          56,
+          15,
+          144,
+          40
+        ],
+        [
+          0,
+          5,
+          13,
+          203,
+          17,
+          3
+        ],
+        [
+          0,
+          6,
+          5,
+          11,
+          197,
+          3
+        ],
+        [
+          0,
+          31,
+          10,
+          13,
+          135,
+          46
+        ]
+      ]
+    },
+    "clip_majority_vote": {
+      "acc": 0.435,
+      "f1": {
+        "angry": 0.14,
+        "disgust": 0.51,
+        "fearful": 0.364,
+        "happy": 0.734,
+        "neutral": 0.429,
+        "sad": 0.208
+      },
+      "precision_recall_f1": {
+        "angry": {
+          "precision": 0.656,
+          "recall": 0.079,
+          "f1": 0.14,
+          "support": 267,
+          "tp": 21,
+          "fp": 11,
+          "fn": 246
+        },
+        "disgust": {
+          "precision": 0.539,
+          "recall": 0.484,
+          "f1": 0.51,
+          "support": 244,
+          "tp": 118,
+          "fp": 101,
+          "fn": 126
+        },
+        "fearful": {
+          "precision": 0.568,
+          "recall": 0.268,
+          "f1": 0.364,
+          "support": 280,
+          "tp": 75,
+          "fp": 57,
+          "fn": 205
+        },
+        "happy": {
+          "precision": 0.641,
+          "recall": 0.859,
+          "f1": 0.734,
+          "support": 241,
+          "tp": 207,
+          "fp": 116,
+          "fn": 34
+        },
+        "neutral": {
+          "precision": 0.287,
+          "recall": 0.856,
+          "f1": 0.429,
+          "support": 222,
+          "tp": 190,
+          "fp": 473,
+          "fn": 32
+        },
+        "sad": {
+          "precision": 0.308,
+          "recall": 0.157,
+          "f1": 0.208,
+          "support": 235,
+          "tp": 37,
+          "fp": 83,
+          "fn": 198
+        }
+      },
+      "ece": 0.3851,
+      "confusion_matrix": [
+        [
+          21,
+          30,
+          14,
+          37,
+          163,
+          2
+        ],
+        [
+          9,
+          118,
+          7,
+          25,
+          36,
+          49
+        ],
+        [
+          2,
+          22,
+          75,
+          21,
+          133,
+          27
+        ],
+        [
+          0,
+          5,
+          13,
+          207,
+          14,
+          2
+        ],
+        [
+          0,
+          7,
+          8,
+          14,
+          190,
+          3
+        ],
+        [
+          0,
+          37,
+          15,
+          19,
+          127,
+          37
+        ]
+      ]
+    },
+    "delta_mean_vs_last_f1": {
+      "angry": 0.088,
+      "disgust": 0.051,
+      "fearful": -0.079,
+      "happy": -0.02,
+      "neutral": -0.017,
+      "sad": -0.014
+    }
+  },
+  "sequence_temporal_head": {
+    "acc": 0.784,
+    "f1": {
+      "angry": 0.793,
+      "disgust": 0.809,
+      "fearful": 0.741,
+      "happy": 0.955,
+      "neutral": 0.764,
+      "sad": 0.637
+    },
+    "precision_recall_f1": {
+      "angry": {
+        "precision": 0.82,
+        "recall": 0.768,
+        "f1": 0.793,
+        "support": 267,
+        "tp": 205,
+        "fp": 45,
+        "fn": 62
+      },
+      "disgust": {
+        "precision": 0.802,
+        "recall": 0.816,
+        "f1": 0.809,
+        "support": 244,
+        "tp": 199,
+        "fp": 49,
+        "fn": 45
+      },
+      "fearful": {
+        "precision": 0.726,
+        "recall": 0.757,
+        "f1": 0.741,
+        "support": 280,
+        "tp": 212,
+        "fp": 80,
+        "fn": 68
+      },
+      "happy": {
+        "precision": 0.951,
+        "recall": 0.959,
+        "f1": 0.955,
+        "support": 241,
+        "tp": 231,
+        "fp": 12,
+        "fn": 10
+      },
+      "neutral": {
+        "precision": 0.742,
+        "recall": 0.788,
+        "f1": 0.764,
+        "support": 222,
+        "tp": 175,
+        "fp": 61,
+        "fn": 47
+      },
+      "sad": {
+        "precision": 0.659,
+        "recall": 0.617,
+        "f1": 0.637,
+        "support": 235,
+        "tp": 145,
+        "fp": 75,
+        "fn": 90
+      }
+    },
+    "ece": 0.0376,
+    "confusion_matrix": [
+      [
+        205,
+        13,
+        20,
+        3,
+        19,
+        7
+      ],
+      [
+        9,
+        199,
+        12,
+        3,
+        5,
+        16
+      ],
+      [
+        17,
+        10,
+        212,
+        2,
+        11,
+        28
+      ],
+      [
+        3,
+        1,
+        2,
+        231,
+        3,
+        1
+      ],
+      [
+        11,
+        2,
+        11,
+        0,
+        175,
+        23
+      ],
+      [
+        5,
+        23,
+        35,
+        4,
+        23,
+        145
+      ]
+    ],
+    "lat_ms_per_seq": 0.04,
+    "lat_p50_ms": 0.04,
+    "lat_p95_ms": 0.09,
+    "throughput_seq_per_sec": 86695.1,
+    "delta_vs_mean_f1": {
+      "angry": 0.69,
+      "disgust": 0.292,
+      "fearful": 0.451,
+      "happy": 0.183,
+      "neutral": 0.342,
+      "sad": 0.4
+    },
+    "delta_vs_last_f1": {
+      "angry": 0.778,
+      "disgust": 0.343,
+      "fearful": 0.372,
+      "happy": 0.163,
+      "neutral": 0.325,
+      "sad": 0.386
+    }
+  },
+  "summary": {
+    "single_last_acc": 0.435,
+    "single_mean_acc": 0.426,
+    "single_frame_acc": 0.379,
+    "sequence_acc": 0.784,
+    "best_single_acc": 0.435,
+    "delta_sequence_vs_best_single": 0.349
+  },
+  "head": "./model_training/out/sequence_head.onnx",
+  "single": {
+    "acc": 0.435,
+    "f1": {
+      "angry": 0.015,
+      "disgust": 0.466,
+      "fearful": 0.369,
+      "happy": 0.792,
+      "neutral": 0.439,
+      "sad": 0.251
+    },
+    "ece": 0.4172
+  },
+  "sequence": {
+    "acc": 0.784,
+    "f1": {
+      "angry": 0.793,
+      "disgust": 0.809,
+      "fearful": 0.741,
+      "happy": 0.955,
+      "neutral": 0.764,
+      "sad": 0.637
+    },
+    "ece": 0.0376,
+    "lat_ms_per_seq": 0.04,
+    "lat_p50_ms": 0.04,
+    "lat_p95_ms": 0.09
+  },
+  "delta_f1_sequence_minus_single": {
+    "angry": 0.778,
+    "disgust": 0.343,
+    "fearful": 0.372,
+    "happy": 0.163,
+    "neutral": 0.325,
+    "sad": 0.386
+  },
+  "val_N": 1489
+}

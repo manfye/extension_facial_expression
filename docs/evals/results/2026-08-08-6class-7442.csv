@@ -1,0 +1,16 @@
+split,metric,angry,disgust,fearful,happy,neutral,sad,acc,ece,lat_p50_ms,lat_p95_ms
+frame_level,f1,0.143,0.448,0.297,0.637,0.385,0.197,0.379,0.4616,,
+frame_level,precision,0.526,0.51,0.495,0.583,0.253,0.266,,,,
+frame_level,recall,0.083,0.4,0.212,0.701,0.806,0.157,,,,
+clip_last_frame,f1,0.015,0.466,0.369,0.792,0.439,0.251,0.435,0.4172,,
+clip_last_frame,precision,0.333,0.52,0.629,0.697,0.291,0.298,,,,
+clip_last_frame,recall,0.007,0.422,0.261,0.917,0.892,0.217,,,,
+clip_mean_logit,f1,0.103,0.517,0.29,0.772,0.422,0.237,0.426,0.3851,,
+clip_mean_logit,precision,0.6,0.56,0.528,0.712,0.277,0.301,,,,
+clip_mean_logit,recall,0.056,0.48,0.2,0.842,0.887,0.196,,,,
+clip_majority_vote,f1,0.14,0.51,0.364,0.734,0.429,0.208,0.435,0.3851,,
+clip_majority_vote,precision,0.656,0.539,0.568,0.641,0.287,0.308,,,,
+clip_majority_vote,recall,0.079,0.484,0.268,0.859,0.856,0.157,,,,
+sequence_temporal,f1,0.793,0.809,0.741,0.955,0.764,0.637,0.784,0.0376,0.04,0.09
+sequence_temporal,precision,0.82,0.802,0.726,0.951,0.742,0.659,,,,
+sequence_temporal,recall,0.768,0.816,0.757,0.959,0.788,0.617,,,,
