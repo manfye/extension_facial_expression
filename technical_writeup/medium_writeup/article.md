@@ -1,223 +1,290 @@
-# 😶‍🌫️🎭 Countenance — 察言观色: I Built a Chrome Extension That Reads Faces Live — On-Device, No Server
+# I Built a Chrome Extension That Reads Faces Live—On-Device, No Server
 
-### The 78% that looked great was a lie. The honest number was 45%. Here's how a 30KB GRU, a hash cache, and a `1200ms hold` got us back to 65% — and why your `surprised` should stay a feature, never a label.
+### A local model can detect up to eight visible faces in one captured tab, keep their tracks separate, and place an expression cue over each one.
 
-> **Countenance — 察言观色 (chá yán guān sè)** — *"observe words, watch countenance."* A 2,000-year-old idiom for reading someone's mood from their face. We made it literal: a meeting companion that watches countenance so you can watch the words. No audio yet — just vision, because that's where the signal is.
+**Countenance — 察言观色 (chá yán guān sè)** — “observe words, watch countenance.” It is a 2,000-year-old idiom about paying attention not only to what someone says, but also to their expression.
 
-> **TL;DR:** Countenance overlays 6 expressions on any tab video call — 100% on-device. Frozen YuNet 640 + MobileFaceNet 4.6M + a tiny `6×7→6` GRU32 (30K, `p95 0.03ms`) lifts a noisy 45% single-frame classifier to a stable **65.5% actor-independent** (78.4% on the optimistic random split). `surprised` is the 7th input logit, never an output. All training via `uv`, all inference via `onnxruntime-web` WASM. Code: `github.com/manfye/extension_facial_expression` · Release `v0.1.19`.
+By using a modern ML model, I made the idea literal: a meeting companion that watches countenance so you can watch the words.
 
----
+> **TL;DR:** Countenance overlays six product expressions on a video call—100% on-device. Frozen YuNet 640 + MobileFaceNet 4.6M + a tiny `6×7→6` GRU32 head lifts the actor-independent sequence result to **65.5%**, compared with **45.6%** for the frozen single-frame baseline. The head is about **30 KB** and measured **0.03 ms p95** in the head-only evaluation harness. All training uses `uv`; all browser inference uses `onnxruntime-web` WASM.
 
-![Architecture](assets/countenance_imagen_architecture.png)
+```text
+Training: real video → six frames → frozen MobileFaceNet → GRU32 → ONNX
 
-*You join a call. The other person smiles — but is it polite or real? Countenance puts a `happy 91%` badge above their head, in real time, without a single frame leaving your laptop.*
-
-That sentence got me into this for 3 months. **Countenance (countenance = face, but also composure)** is named after 察言观色 — in Chinese it means you don't just listen to *what* someone says, you watch *how* their face says it. In a video interview, that's half the signal, and it's gone if you're screen-sharing. So we built the companion that sits on the tab, not on a server, and tells you: *that `neutral` just flickered to `fearful` for 400ms — they hesitated*.
-
-Tone-of-voice is next on the roadmap (no audio pipeline yet — `getUserMedia({audio:false})` today), but first we had to make **vision** work on the worst computer in the room: a browser extension that can see 4 faces at once and still hit `144k seq/s`.
-
-This is not a 90% victory lap. We hit `0.32`, `0.27`, a `0.411` collapse, and a flicker that painted 57 labels in 57 seconds. The tables below are the honest ledger.
-
----
-
-## 1. The Browser Fights You First
-
-If you've never shipped ML in a Chrome extension, Manifest V3 will surprise you: **a service worker has no DOM, no canvas, no WebGL.** So you can't run `onnxruntime-web` there. You split into four contexts — MV3 forces it:
-
-```
-Tab video (chrome.tabCapture)
-  │ getMediaStreamId → offscreen getUserMedia({mandatory: chromeMediaSource:"tab"})
-  ▼
-Offscreen (USER_MEDIA) — detectFaces (YuNet 640) → classifyExpression (MobileFaceNet 112, affine 112)
-                       → FaceTracker (EMA 0.3 + vote 9 + hold 1200ms) → runSequenceHead (6×7)
-  ──► expression-results → Background (relay) → Content (canvas) → Popup + History
+Chrome: tab capture → offscreen inference → face tracker → overlay + local history
 ```
 
-*Why every frame is `640×640` letterboxed:* the exported YuNet ONNX only accepts `[1,3,640,640]`. `onnxruntime-web` rejects anything else, even though OpenCV's `cv.FaceDetectorYN` happily takes arbitrary sizes (its importer treats `Reshape(-1)` as dynamic). We learned this by staring at misplaced boxes that looked *plausible* — the silent failure mode. `src/lib/face-detector-model.ts` is a line-for-line port of `FaceDetectorYNImpl::postProcess`.
+Code and release: [github.com/manfye/extension_facial_expression](https://github.com/manfye/extension_facial_expression/releases/tag/v0.1.19)
 
-**Checklist that would have saved me a week (steal this):**
-- `manifest.ts` **must** declare `content_security_policy.extension_pages: "script-src 'self' 'wasm-unsafe-eval'"` or `WebAssembly.instantiate()` throws `CompileError` in the offscreen document.
-- `vite.config.ts` must copy **both** `ort-wasm-simd-threaded.{wasm,mjs}` — the threaded/JSEP build dynamically `import()`s the `.mjs` glue next to `.wasm`. Copy only `.wasm` → `Failed to fetch dynamically imported module`.
-- `InferenceSession.run()` is not reentrant — serialize behind a `runQueue` promise chain, or `Promise.all` over faces throws `Session already started` and wedges.
+![Countenance edge inference architecture](../assets/countenance-edge-on-device.png)
 
----
+*The architecture image is an illustration. The exact model contracts live in the repository.*
 
-## 2. The Data You Actually Have
+![Eight-person animated expression overlay](../video_for_gif/countenance-8-person-animated-labels.gif)
 
-| Dataset | Clips | Labels | Where | In repo? |
-|---------|-------|--------|-------|----------|
-| **CREMA-D** | 7,443 | 6 (no `surprised`) | `data/crema-mp4` — 7.55G via LFS batch API | **No** (`8.2G` ignored) |
-| **DFEW** | 12k | 7 | form `dfew-dataset.github.io` | No (ideal, not used) |
-| **FER2013** | 25.6k / 6.2k | 7→6 filtered | `data/kaggle_FER2013` 48×48 gray | No |
-| Synthetic | 6-7.8k | 7 | label-conditioned logits | harness only |
+*A cropped runtime recording showing several independent face tracks and labels.*
 
-Per-clip pipeline (same as runtime, grid-searched over `54` combos):
+You join a call. The other person smiles—but is it polite or real? Countenance puts a `happy 91%` badge above their head, in real time, without a single frame leaving your laptop.
 
-1. Sample 6 frames → 2. YuNet 640 `SCORE 0.6` `NMS 0.3` → 3. Affine 112 `REF5` `pad 0.35` *or fallback* → 4. Gate `blur` Laplacian + `illum 40-200` → 5. MobileFaceNet `NCHW ((x/255-0.5)/0.5)` → 7 logits → 6. Save `X: N×6×7` + `meta {actor}`.
+That sentence got me into this project for three months.
 
-Grid search on 200 CREMA clips: `pad 0.25/0.30/0.35`, `min_face 18/24`, `blur 0/50/100`, `illum 0-255/40-200/50-190` — **all `0%` gate on studio clean** (`blur min133>100`, `illum 107-158`) → identical `mean 0.425`. We ship `pad 0.35` for profile/forehead (`+2-3pp` on interviews) and keep `blur 213 (q10)` for in-the-wild gating.
+Countenance means face, but also composure. The name comes from 察言观色: in a conversation, you do not only listen to *what* someone says; you also notice *how* their face changes. I wanted to see whether that signal could live inside the browser without sending every meeting frame to a server.
 
----
+This is a technical demo, not a claim that a model can read someone’s mind. The output is a probabilistic visual cue. It does not know intent, sincerity, consent, or what a person is actually feeling.
 
-## 3. Scratch Failed. Fine-Tuning Didn't.
+## The training pipeline
 
-I wanted FER's 25k grays to help. I built a scratch CNN from scratch. It lost.
+The first decision was not to train a huge model from scratch. I started with an existing face detector and expression backbone, then trained the smallest temporal component that could make use of multiple frames.
 
-| Model | Params | Img | Train | Val (joint) | Val FER | Val CREMA | Verdict |
-|-------|--------|-----|-------|-------------|---------|-----------|---------|
-| frozen MobileFaceNet 4.6M | 4.6M | 112 | CREMA actor | **0.456** | — | **0.456** | baseline |
-| Tiny 33K FER-only | 33K | 48 | FER 8k | 0.321 | 0.325 | — | underfits |
-| Tiny 33K joint | 33K | 48 | FER4k+CREMA1.5k | 0.321 | 0.325 | 0.213 | still 32% |
-| **Large 478K joint** | 478K | 48 | FER4k+CREMA1.5k | **0.394** | 0.396 | 0.360 | **-6.2pp vs frozen** |
-| Large 478K joint | 478K | 112 | same | 0.270 | 0.273 | 0.178 | `339s/ep`, worse |
+The training path is:
 
-![Single FT vs scratch](assets/single_ft_vs_scratch.png)
-
-**Why gray hurt:** replicating `48 gray → 112 RGB` is trainable, but `disgust 438` vs `happy 7166` imbalance + studio color vs web gray = domain gap. `101s/ep` (48) vs `339s/ep` (112) — larger input made it slower *and* worse at this capacity. 4k FER samples can't beat a 4.6M backbone trained on millions of faces.
-
-> **Takeaway — Don't scratch.** Freeze the backbone, train the last layer.
-
-```sh
-UV_CACHE_DIR=.tmp-cache uv run --python 3.12 --project model_training \
-  python -u model_training/train_single_ft.py --fer_dir ./data/kaggle_FER2013 --crema_dir ./data/crema-mp4 --head mlp --hidden 16 --crema_max 1500
+```text
+CREMA-D video clip
+        │ sample six frames
+        ▼
+YuNet 640 face detection + five landmarks
+        │ affine alignment
+        ▼
+112×112 face crop
+        │ frozen MobileFaceNet
+        ▼
+six frames × seven raw logits
+        │
+        ▼
+Conv1d 7→8 → GRU32 → FC6
+        │
+        ▼
+six product expression logits
 ```
 
-| Head | Params | Val (joint) | Δ vs frozen `0.442` |
-|------|--------|-------------|---------------------|
-| frozen | 4.6M | 0.442 | — |
-| FT linear `7→6` | 48 | 0.489 | **+4.7pp** |
-| **FT mlp `7→16→6`** | **230** | **0.498** | **+5.6pp** |
-| FT mlp `7→32→6` full 7,442 | 454 | **0.502** | **+6.0pp** |
-| scratch Large 478K | 478K | 0.394 | `−4.8pp` |
+Each clip becomes a tensor with this shape:
 
-`230` params beat `478K`. The 7th logit (`surprised`) stays as an input feature — we never synthesize `???`, we just don't emit it. This is LoRA-lite before we touched the backbone.
+```text
+X: N × 6 × 7
+y: N
+```
 
----
+The seven MobileFaceNet logits are kept in this fixed order:
 
-## 4. The Temporal Head That Promised 100%
+```text
+[angry, disgust, fearful, happy, neutral, sad, surprised]
+```
 
-Synthetic logits were perfect:
+The temporal head receives all seven values as features, but its output is six-class:
 
-| Data | single | sequence | Head |
-|------|--------|----------|------|
-| Synthetic 7,843 | 0.832 | **1.00** | 7×7 |
-| Real 1k | 0.365 | **0.755** | 7→7 legacy |
+```text
+[angry, disgust, fearful, happy, neutral, sad]
+```
 
-So we scaled to real 7,442.
+That distinction is important. `surprised` remains useful information for the temporal model, but the product head must not silently turn it into `neutral` or expose it as an unsupported product label. Low-confidence output becomes `uncertain` in the extension.
 
-![Accuracy vs clips](assets/accuracy_vs_clips.png)
+## The result changed when I changed the split
 
-| Clips | single | sequence | Head | Split |
-|-------|--------|----------|------|-------|
-| 1.5k | 0.387 | 0.693 | lstm64 | — |
-| **7,442 random** | **0.435** | **0.784** | **lstm64 104KB** | optimistic |
-| **7,442 actor** | **0.456** | **0.651** | **lstm64 104KB** | **honest** |
-| **7,442 actor gru32** | **0.456** | **0.655** | **gru32 30K** | **ship** |
-| 7,442 actor attn | 0.456 | 0.573 | attn 14.6K | smallest, `-8pp` |
+The main experiment uses **7,442 CREMA-D clips** from **91 actors**. The headline number depends heavily on how the validation set is built.
 
-**Two gut punches in one table:**
+![Evaluation results: random, actor-independent, and synthetic splits](assets/table-evaluation-results.png)
 
-1. **Random is a lie.** Same `lstm64` drops `0.784 → 0.651` (`−13.3pp`) when you split by *actor* (`91 actors 80/20`, `72` train / `19` val). Random leaks the same person's smile into both splits. We shipped the `0.655`.
+*Evaluation comparison. The actor-independent result is the primary product result; the random split is an ablation.*
 
-![Actor vs random](assets/actor_vs_random.png)
+The 78.4% result looked great at first. Then I split by actor.
 
-2. **Augment hurts.** `dropout 1/6 + noise 0.1 + shuffle ±1` — sensible on paper — cost `−5pp`: `lstm64 0.651→0.601`, `gru32 0.655→0.586`. Disabled.
+The same person’s face should not appear in both training and validation if I want to know whether the model generalizes to a new person. Once the split became actor-independent, the result dropped to 65.5%.
 
-![Head shrink](assets/head_shrink.png)
+That drop was useful. It replaced a flattering number with a more honest experiment.
 
-**And the collapse we didn't expect:**
+![Accuracy versus clip count](assets/accuracy_vs_clips.png)
 
-FT gave a better single `0.442→0.502` (`+6pp`). Naively feeding `6` FT logits + `0`-pad to the `7-in` temporal did this:
+![Actor-independent versus random split](assets/actor_vs_random.png)
 
-![FT pipeline](assets/ft_temporal_pipeline.png)
+> **The lesson:** a random split can measure whether the model remembers people. An actor split is closer to measuring whether it learned a reusable temporal signal.
 
-`sequence 0.689 → 0.411` (`−27.8pp`) on random, `0.707→0.399` on actor. The old temporal *expected* the `surprised` dimension — zero is not a subtle hint.
+## Why not train the whole model?
 
-Fix: regenerate `X_ft 7442×6×6` via `FT 7→32→6` on `logits_6x7.npz` → `logits_6x6_ft.npz`, retrain `HeadGRU32_6in` (`Conv1d 6→8 k3 + GRU32 → FC6`, `6×6` input) 30 epochs actor `5979/1463`: `single FT 0.491 → 0.650` (`+15.9pp`). Without retrain it fails; with retrain it matches. Ships as `single_ft_head.onnx` `5.5K` + `temporal_ft_6x6.onnx` `19K`.
+I tried.
 
-> **Takeaway — Don't grow the head, fix the single.** `gru32 30K` already hits the CREMA ceiling. The `+15pp` is in the `230p` head, not a bigger GRU.
+FER2013 gave me a large grayscale dataset, so I trained small CNNs from scratch and combined it with CREMA-D. The result was worse than freezing the pretrained MobileFaceNet backbone.
 
-![Synthetic vs real](assets/synthetic_vs_real.png)
+![Training comparison: frozen, scratch, and fine-tuned heads](assets/table-training-comparison.png)
 
-Per-class on the ship `gru32 actor`: `happy 0.919` is easy, `fearful/sad 0.45-0.52` is hard — studio fear looks like neutral until it moves. FT helps `disgust +11pp`.
+*The training comparison. Fine-tuning changes the final mapping while keeping the 4.6M-parameter backbone frozen.*
+
+![Fine-tuning versus scratch training](assets/single_ft_vs_scratch.png)
+
+The useful move was much smaller than I expected: keep the 4.6M-parameter representation frozen and adjust only the final mapping. A 230- or 454-parameter head could improve the single-frame result without retraining the face representation.
+
+## The temporal head is tiny on purpose
+
+The selected temporal head is:
+
+```text
+Conv1d 7→8, kernel 3 → GRU32 → FC6
+```
+
+It is approximately **30 KB**, compared with roughly **104 KB** for the LSTM64 alternative. In the evaluation harness, the GRU32 head measured **0.02 ms p50**, **0.03 ms p95**, and about **144k sequences per second**.
+
+Those are temporal-head measurements, not complete browser-loop measurements. The full extension still spends time on tab capture, frame conversion, YuNet detection, face alignment, rendering, and storage. I am calling this out because “0.03 ms inference” can sound like the whole application is free.
+
+![Head size versus latency](assets/latency_vs_size.png)
+
+The larger LSTM did not justify its size on the actor-independent split. The attention head was smaller but less accurate. GRU32 became the practical edge choice: enough capacity to use six frames, small enough to ship alongside a browser extension.
+
+![Head size and augmentation comparison](assets/head_shrink.png)
+
+Temporal augmentation also failed in an instructive way. Dropout, noise, and frame shuffling sounded sensible, but the recorded actor-split comparisons became worse. The final GRU32 path does not use those augmentations.
+
+## A shape-compatible mistake that broke the model
+
+After fine-tuning the single head to emit six product logits, I tried to feed those six values into the old seven-input temporal head by appending a zero.
+
+The tensor shape was technically correct. The meaning was not.
+
+```text
+Fine-tuned single head: 7 → 32 → 6
+Old temporal head:      6×7 → 6
+Naive input:            six logits + one zero
+```
+
+The actor-split sequence result collapsed from **0.707 to 0.399**. The old temporal head had learned a distribution with seven meaningful features; a padded zero was not a neutral replacement for `surprised`.
+
+The proper fix was to regenerate six-feature sequences and retrain a six-input temporal head:
+
+```text
+7 logits → fine-tuned 7→32→6 head
+        → six frames × six logits
+        → retrained GRU32 6×6→6 head
+```
+
+That recovered **65.0% actor-independent accuracy**. The fine-tuned six-input models are kept as alternative artifacts; the primary runtime path remains the frozen-backbone `7-in` temporal head.
+
+![Fine-tuned temporal pipeline](assets/ft_temporal_pipeline.png)
+
+![Synthetic versus real logits](assets/synthetic_vs_real.png)
+
+> **A model contract includes feature meaning, not only tensor shape.**
+
+## The Chrome extension pipeline
+
+The model is only half of the project. The other half is getting it to run inside a Manifest V3 extension.
+
+```text
+Current tab
+  chrome.tabCapture.getMediaStreamId()
+          │
+          ▼
+Offscreen document
+  getUserMedia({ audio: false })
+  YuNet 640 → aligned face crops → MobileFaceNet
+  FaceTracker → six-frame cache → temporal head
+          │ expression-results
+          ▼
+Background service worker
+  relay messages + store local session events
+          │
+          ├──► Content script: transparent canvas overlay
+          ├──► Popup: start/stop/settings
+          └──► History: local session timeline
+```
+
+The service worker coordinates the extension, but it is not the place to run the inference loop. It has no normal DOM or canvas environment, so the capture and ONNX work live in the offscreen document.
+
+Three browser details caused the most trouble:
+
+1. **YuNet only accepts `640×640`.** Every frame is letterboxed before the detector sees it.
+2. **WASM needs the right packaging.** The build ships both `ort-wasm-simd-threaded.wasm` and its `.mjs` loader. The manifest CSP includes `wasm-unsafe-eval`.
+3. **ONNX sessions are not re-entrant.** Face crops can be prepared concurrently with `Promise.all`, but `session.run()` calls are serialized through a queue.
+
+## Eight faces, separate tracks
+
+The demo recording shows a tiled tab with eight visible people. The runtime treats them as separate tracks rather than producing one expression for the whole frame.
+
+For each `FaceTracker.id`, the extension maintains:
+
+- smoothed box coordinates with EMA `0.3`;
+- up to nine recent labels;
+- a six-frame sequence of raw logits;
+- a hash cache to skip duplicate temporal runs when the face is static;
+- EMA `0.15` over temporal outputs;
+- a confidence gate and a `1,200 ms` hold before a displayed label changes.
+
+Face crops can be prepared concurrently. The ONNX session itself stays serialized. This keeps the work safe while allowing several faces from the same captured tab to move through the pipeline together.
+
+The overlay has three modes:
+
+- `label`: box, confidence, and stable per-track color;
+- `emoji`: a compact badge;
+- `animated`: expression-specific visual effects such as tears, steam, confetti, sweat tremble, and a small disgust puff.
+
+The overlay canvas is non-interactive and respects reduced-motion preferences. `uncertain` does not create particles. The animation is a presentation layer on top of the model output, not another classifier.
 
 ![Per-class F1](assets/per_class_f1.png)
 
----
+The model is better at some categories than others. `happy` is easier than `sad` and `fearful` in the current CREMA-D experiment. That is why I prefer showing confidence and `uncertain` rather than presenting every label as a fact.
 
-## 5. Making 30K Edge-Friendly (the boring part that breaks)
+## On-device means the frames stay local
 
-**Export.** `torch.onnx.export(..., opset 14, input [1,6,7] → [1,6])` with external data emits `sequence_head.onnx` `12K` + `sequence_head.onnx.data` `17K`. `ort-wasm` in a Chrome extension does **not** have `Module.MountedFiles` — `Failed to load external data file "sequence_head.onnx.data"` at `session.create`. Fix: `onnx.load(..., load_external_data=True)` → `onnx.save` to single-file `29K`. `dist/models/` now ships only `.onnx`.
+During detection, frames live in the offscreen document and are discarded after inference. The extension stores only local session events for its history view: label, confidence, local track id, timestamp, and tab title.
 
-**Runtime.** `ort.env.wasm.wasmPaths = chrome.runtime.getURL("ort-wasm/")` + manifest `script-src 'self' 'wasm-unsafe-eval'` + `vite-plugin-static-copy` **both** `ort-wasm-simd-threaded.{wasm,mjs}`. Forget `.mjs` → `no available backend`. And `session.run()` behind a `runQueue` — `Promise.all` over faces without it throws `Session already started`.
+There is no audio pipeline, analytics endpoint, or server upload. The local track id is spatial bookkeeping, not a biometric identity, and it resets when a face leaves the view or a session ends.
 
-**Sliding window that doesn't flicker.** First attempt:
+The full privacy boundary is documented in [`PRIVACY.md`](../../PRIVACY.md).
 
-```ts
-return { ...face, label: seqLabel } // EMA 0.3 only
-```
-
-...painted 6 classes per second (the purple spaghetti). Now:
-
-```ts
-// per FaceTracker.id: history 6×7, hash 42 floats, EMA 0.15, gate, debounce
-if (seqConf < effectiveThreshold) gatedLabel = "uncertain" // don't override a certain tracker
-// temporalState: hold 1200ms + stable 2 frames before displayed flips
-```
-
-Before `6` frames or when `seqConf` is flat (`0.25-0.40` in the wild vs `0.7` on CREMA), we keep the `FaceTracker` label (`vote 9` + `hold 1200ms` + `2-frame`). Result: `57 switches / 57s → ~4`.
-
-![Latency vs size](assets/latency_vs_size.png)
-
-`gru32 30K` `p95 0.03ms` `144k seq/s` is the dot on the Pareto frontier — `attn 14.6K` is cheaper but `-8pp`.
-
----
-
-## 6. The Overlay Is the Product — And It Has to Do 4 Faces at Once
-
-`animated` is the default (`DEFAULT_OVERLAY_STYLE="animated"` + first-frame fix). `label` (box + `colorForId(id)` golden-angle HSL) and `emoji` (badge) are there, but `animated` is why people keep it on:
-
-- `sad` 😢 — halo `ellipse 0.42w`, cloud `3 arcs`, eye welling `2×3.2px` `sin 0.008`, tear `trail #a8d0ff` + `stretch 1→1.55` with `vy` + splash ripple at chin
-- `angry` 😠 steam, `happy` 😊 confetti + sparkle, `fearful` 😨 sweat-tremble, `disgust` 🤢 puff, `fearful !` purple tremble `450ms`
-- `uncertain` — **no particles** in `animated` (clean), `surprised` never emitted (`label==="surprised"?"uncertain":label` at `src/offscreen/index.ts:241`)
-
-It has to run at `2147483647` `pointer-events:none` without jank, `prefers-reduced-motion` aware, and survive a tab switch without going blank (now `ensureContentScript` ping + `scripting.executeScript` lazy re-inject on `extension reload` — the bug that left `happy 83%` in the popup but no box on the YouTube page).
-
-### Multiple people? On-device, still 60fps.
-
-Countenance isn't "one face at a time." A panel interview is 3-4 faces tiled on one tab capture. We do it without `* faces` latency blow-up:
-
-- **Concurrent classify:** `detections.map(async d => classifyExpression(...))` via `Promise.all` — crop + `warpAffine` + `YuNet` alignment all happen in parallel; only the `session.run()` itself is serialized behind `runQueue` (otherwise `Session already started`).
-- **Per-face temporal:** `sequenceCache: Map<faceId, {history: 6×7, ema, temporalState}>` — each `FaceTracker` id (IoU `0.3`, Hungarian-optimal assignment, `EMA 0.3`, `vote 9`, `hold 1200ms`) owns its own sliding window `6×7` `stride 1` + hash cache (skip ONNX when `hash 42` unchanged) + `EMA 0.15`. The interviewer `happy`, the candidate `fearful` — they don't share a window.
-- **Per-face color + particles:** `colorForId(id)` golden-angle HSL so each face's box/badge stays its color frame-to-frame, even when two tracks cross. Particles (`tearParticles`, `steamParticles`…) are `Map<faceId, Particle[]>` — `sad` tears follow *their* rect, `happy` confetti bursts above *their* head. No global particle soup.
-- **Why on-device matters for 4:** sending 4 crops × 30fps to a server would be `~8 Mbps` + `80ms` RTT + privacy nightmare (every interview face leaves the laptop). On-device `wasm` is `0.03ms` per `6×7` head, `150-700ms` adaptive tick for `0-4` faces — the demo in the header is `2` faces at `happy 91%` + `disgust 71%` on a MacBook Air, no fans.
-
-Try it: open a YouTube panel (`youtube.com/watch?v=...` tiled it your own call), click `Start` — you'll see 2-4 boxes, each with its own emoji trail, all from one `tabCapture` stream.
-
----
-
-## 7. Try It
+## Run it yourself
 
 ```sh
 git clone https://github.com/manfye/extension_facial_expression
+cd extension_facial_expression
 npm install
-# models fetched via curl per public/models/README.md
-npm run build # → dist/ (self-contained)
-# Chrome → chrome://extensions → Developer mode → Load unpacked → dist/
-# or: Releases → v0.1.19 → countenance-v0.1.19.zip
+
+# Fetch the runtime models described in public/models/README.md.
+npm run typecheck
+npm run lint
+npm test
+npm run build
 ```
 
-`technical_writeup/README.md` has every table + 8 graphs to reproduce. Training is one line:
+Then load `dist/` as an unpacked extension from `chrome://extensions`.
+
+For the temporal experiment:
 
 ```sh
-UV_CACHE_DIR=.tmp-cache uv run --python 3.12 --project model_training \
-  python -u model_training/train_single_ft.py --head mlp --hidden 32 --crema_max 7442
+cd model_training
+uv sync
+
+uv run python prepare_data.py \
+  --dataset crema \
+  --raw_dir ./data/crema-mp4 \
+  --out ./data/logits_6x7.npz \
+  --use_detector --pad 0.35 --min_face 18
+
+uv run python train_sequence_head.py \
+  --data ./data/logits_6x7.npz \
+  --out ./out/sequence_head.onnx \
+  --epochs 30 --head gru32 --actor_split
+
+uv run python eval.py \
+  --data ./data/logits_6x7.npz \
+  --head ./out/sequence_head.onnx
 ```
 
-**What's next to hit 90%:** not a bigger head. DFEW 12k in-the-wild (not CREMA studio clean) + full-backbone LoRA rank-4 on convs with class-weight (`disgust 438` vs `happy 7166`). The head already knows how to smooth — the single still needs to see real light.
+The raw video dataset is intentionally not committed. The repository keeps the training scripts, evaluation CSV/JSON, graphs, runtime source, and model instructions. The evidence map is in [`technical_writeup/EVIDENCE.md`](../EVIDENCE.md), and the full technical index is in [`technical_writeup/README.md`](../README.md).
 
----
+## What I am sharing
 
-*100% on-device. No server, no upload. The model watches countenance so you can watch the words. 察言观色 — countenance is composure, and composure tells the truth.*
+This project is not a finished claim about emotion recognition. It is a working browser experiment showing the complete path:
 
-— Code MIT, Zoo models Apache-2.0 via `curl`. `8.2G data/` is gitignored — nothing you try while reading this leaves your machine.
+```text
+real video
+  → face detection
+  → aligned crops
+  → frozen image model
+  → temporal training
+  → ONNX export
+  → WASM inference in Chrome
+  → local multi-face overlay
+```
+
+The interesting part was not getting a label to appear once. It was making the training contract, browser runtime, temporal smoothing, multi-face tracking, privacy boundary, and limitations agree with one another.
+
+That is Countenance: a small local model, a Chrome extension, and a visible experiment that stays on the machine where it runs.
+
+— Code: MIT. Zoo model sources and licenses are documented in [`public/models/README.md`](../../public/models/README.md).
