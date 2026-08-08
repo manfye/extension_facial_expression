@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="820" viewBox="0 0 1440 820" role="img" aria-labelledby="title desc">
+  <title id="title">Countenance exact runtime and experiment architecture</title>
+  <desc id="desc">A precise diagram of tab capture, YuNet, MobileFaceNet, temporal GRU32 inference, overlay, and the actor-independent experiment loop.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#0b1020"/><stop offset="1" stop-color="#161a38"/></linearGradient>
+    <linearGradient id="runtime" x1="0" x2="1"><stop stop-color="#24204c"/><stop offset="1" stop-color="#101a39"/></linearGradient>
+    <linearGradient id="experiment" x1="0" x2="1"><stop stop-color="#103b42"/><stop offset="1" stop-color="#102b3b"/></linearGradient>
+    <filter id="glow"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <marker id="arrowV" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#9b8cff"/></marker>
+    <marker id="arrowC" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#55dfc1"/></marker>
+    <style>
+      .title{font:700 28px Inter,system-ui,sans-serif;fill:#fff}.sub{font:500 14px Inter,system-ui,sans-serif;fill:#aeb8d8}.h{font:700 16px Inter,system-ui,sans-serif;fill:#fff}.body{font:500 13px Inter,system-ui,sans-serif;fill:#d4daf0}.muted{font:500 12px Inter,system-ui,sans-serif;fill:#9aa7ce}.mono{font:600 12px ui-monospace,SFMono-Regular,monospace;fill:#c6d1fa}.rt{fill:url(#runtime);stroke:#8b7cff;stroke-width:1.5}.ex{fill:url(#experiment);stroke:#55dfc1;stroke-width:1.5}.lineV{stroke:#9b8cff;stroke-width:2.5;fill:none;marker-end:url(#arrowV)}.lineC{stroke:#55dfc1;stroke-width:2.5;fill:none;marker-end:url(#arrowC)}.dash{stroke:#435070;stroke-width:1;stroke-dasharray:6 6}.chip{fill:#151c38;stroke:#6470a1;stroke-width:1}.tiny{font:600 11px Inter,system-ui,sans-serif;fill:#dce3ff}
+    </style>
+  </defs>
+  <rect width="1440" height="820" fill="url(#bg)"/>
+  <text x="52" y="58" class="title">Countenance · exact architecture + experiment map</text>
+  <text x="52" y="84" class="sub">MV3 browser runtime on top · offline model evidence below · all inference local</text>
+  <rect x="34" y="112" width="1372" height="318" rx="20" fill="#0d1228" stroke="#404c7e"/>
+  <text x="58" y="146" class="h">LIVE RUNTIME · 200 ms nominal tick, adaptive 150–700 ms</text>
+
+  <g transform="translate(58 178)">
+    <rect width="180" height="156" rx="14" class="rt"/><text x="18" y="30" class="h">TAB VIDEO</text><text x="18" y="57" class="body">tabCapture</text><text x="18" y="79" class="body">or desktop fallback</text><rect x="18" y="103" width="144" height="28" rx="8" class="chip"/><text x="31" y="121" class="mono">audio:false</text>
+    <path d="M180 78 H220" class="lineV"/>
+  </g>
+  <g transform="translate(278 178)">
+    <rect width="190" height="156" rx="14" class="rt"/><text x="18" y="30" class="h">OFFSCREEN</text><text x="18" y="58" class="body">USER_MEDIA document</text><text x="18" y="80" class="body">hidden HTMLVideoElement</text><text x="18" y="112" class="muted">capture + inference owner</text>
+    <path d="M190 78 H230" class="lineV"/>
+  </g>
+  <g transform="translate(508 178)">
+    <rect width="190" height="156" rx="14" class="rt"/><text x="18" y="30" class="h">YuNet 640</text><text x="18" y="58" class="body">letterbox [1,3,640,640]</text><text x="18" y="80" class="body">decode + NMS</text><rect x="18" y="103" width="150" height="28" rx="8" class="chip"/><text x="31" y="121" class="mono">box + 5 landmarks</text>
+    <path d="M190 78 H230" class="lineV"/>
+  </g>
+  <g transform="translate(738 178)">
+    <rect width="190" height="156" rx="14" class="rt"/><text x="18" y="30" class="h">ALIGN + CROP</text><text x="18" y="58" class="body">5-point affine LS</text><text x="18" y="80" class="body">112×112 RGB / NCHW</text><text x="18" y="112" class="mono">((x/255)-0.5)/0.5</text>
+    <path d="M190 78 H230" class="lineV"/>
+  </g>
+  <g transform="translate(968 178)">
+    <rect width="190" height="156" rx="14" class="rt"/><text x="18" y="30" class="h">MOBILENET</text><text x="18" y="58" class="body">frozen 4.6M backbone</text><text x="18" y="80" class="body">seven raw logits</text><rect x="18" y="103" width="150" height="28" rx="8" class="chip"/><text x="28" y="121" class="tiny">… sad, surprised</text>
+    <path d="M190 78 H230" class="lineV"/>
+  </g>
+  <g transform="translate(1198 178)">
+    <rect width="190" height="156" rx="14" class="rt"/><text x="18" y="30" class="h">TEMPORAL + UX</text><text x="18" y="58" class="body">window [6,7] → [6]</text><text x="18" y="80" class="body">GRU32 + EMA + gate</text><text x="18" y="112" class="body">overlay + session events</text>
+  </g>
+  <text x="1052" y="361" class="muted">surprised is input-only; product output is six classes</text>
+
+  <path d="M720 405 V470" class="dash"/>
+  <text x="58" y="485" class="h">OFFLINE EXPERIMENT · evidence loop</text>
+  <rect x="34" y="508" width="1372" height="260" rx="20" fill="#0d1725" stroke="#315f70"/>
+  <g transform="translate(58 548)">
+    <rect width="220" height="158" rx="14" class="ex"/><text x="18" y="30" class="h">CREMA-D</text><text x="18" y="58" class="body">7,442 clips · 91 actors</text><text x="18" y="80" class="body">6 sampled frames / clip</text><text x="18" y="112" class="mono">X: N×6×7, y: 0…5</text><text x="18" y="136" class="muted">real video logits</text>
+    <path d="M220 79 H260" class="lineC"/>
+  </g>
+  <g transform="translate(318 548)">
+    <rect width="220" height="158" rx="14" class="ex"/><text x="18" y="30" class="h">ACTOR SPLIT</text><text x="18" y="58" class="body">72 train / 19 validation</text><text x="18" y="80" class="body">seed 0 · 1,558 val clips</text><text x="18" y="112" class="mono">primary generalization test</text><text x="18" y="136" class="muted">random split = ablation</text>
+    <path d="M220 79 H260" class="lineC"/>
+  </g>
+  <g transform="translate(578 548)">
+    <rect width="220" height="158" rx="14" class="ex"/><text x="18" y="30" class="h">MODEL BRANCHES</text><text x="18" y="58" class="body">frozen baseline</text><text x="18" y="80" class="body">scratch image models</text><text x="18" y="102" class="body">FT 7→6 + FT temporal</text><text x="18" y="134" class="muted">single → sequence, in order</text>
+    <path d="M220 79 H260" class="lineC"/>
+  </g>
+  <g transform="translate(838 548)">
+    <rect width="220" height="158" rx="14" class="ex"/><text x="18" y="30" class="h">EVALUATION</text><text x="18" y="58" class="body">accuracy + per-class F1</text><text x="18" y="80" class="body">ECE + confusion matrix</text><text x="18" y="102" class="body">p50 / p95 + throughput</text><text x="18" y="134" class="muted">CSV + JSON artifacts</text>
+    <path d="M220 79 H260" class="lineC"/>
+  </g>
+  <g transform="translate(1098 548)">
+    <rect width="290" height="158" rx="14" class="ex"/><text x="18" y="30" class="h">DECISION</text><text x="18" y="62" class="body">select GRU32 7-in → 6-out</text><text x="18" y="88" class="body">0.655 actor accuracy</text><text x="18" y="112" class="body">~30 KB · p95 0.03 ms</text><rect x="18" y="128" width="248" height="1" fill="#55dfc1"/>
+  </g>
+</svg>

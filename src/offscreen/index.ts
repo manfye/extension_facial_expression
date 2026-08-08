@@ -61,6 +61,9 @@ interface ClassificationCacheEntry {
 // cache by hash of 42 floats to avoid duplicate ONNX run when face static.
 const WINDOW = 6;
 const SEQ_CACHE_TTL_MS = 4000;
+const TEMP_EMA_ALPHA = 0.15; // lower than FaceTracker 0.3 — GRU output already temporal, needs slower EMA to avoid per-tick flicker
+const TEMP_HOLD_MS = 1200; // same hold as FaceTracker displayedLabel
+const TEMP_STABLE_FRAMES = 2;
 interface SequenceCacheEntry {
   history: Float32Array[]; // 6 × Float32Array(7) raw logits
   lastHash: string;
@@ -69,6 +72,14 @@ interface SequenceCacheEntry {
   emaLogits: Float32Array | null; // EMA over sequence outputs for stability
 }
 const sequenceCache = new Map<number, SequenceCacheEntry>();
+interface TemporalState {
+  displayed: string;
+  changedAt: number;
+  pending: string;
+  pendingCount: number;
+  pendingConf: number;
+}
+const temporalState = new Map<number, TemporalState>();
 function hashLogitsSequence(history: Float32Array[]): string {
   // Fast hash: sum + first/last values, enough for cache key (collisions fall back to rerun)
   let h = 0;
@@ -120,6 +131,7 @@ async function startCapture(tabId: number, streamId: string, sessionId: string, 
   tracker = new FaceTracker();
   classificationCache = [];
   sequenceCache.clear();
+  temporalState.clear();
   lastLoggedLabelBySpeaker = new Map();
   calibrationStart = Date.now();
   calibrationSamples = [];
@@ -142,6 +154,7 @@ function stopCapture(): void {
   currentSessionId = null;
   classificationCache = [];
   sequenceCache.clear();
+  temporalState.clear();
   calibrationSamples = [];
   calibrationOffset = 0;
   calibrationDone = false;
@@ -224,7 +237,9 @@ function runDetectionLoop(): void {
             // Calibration-aware threshold: adapt to per-person/lighting baseline collected
             // in the first CALIBRATION_WINDOW_MS. Undefined until calibrationDone.
             const effectiveThreshold = Math.min(0.9, Math.max(0.2, confidenceThreshold + calibrationOffset));
-            const displayLabel = smoothedConfidence < effectiveThreshold ? "uncertain" : label;
+            // Normalize: product is 6-class — keep surprised as 7th logit feature for temporal 6×7→6, never emit it
+            const normalizedLabel = label === "surprised" ? "uncertain" : label;
+            const displayLabel = smoothedConfidence < effectiveThreshold ? "uncertain" : normalizedLabel;
             // Collect calibration samples for the first window — use smoothed confidence
             // regardless of uncertain vs certain to learn the true baseline.
             if (!calibrationDone && Date.now() - calibrationStart < CALIBRATION_WINDOW_MS && smoothedConfidence >= 0.25) {
@@ -362,16 +377,65 @@ function runDetectionLoop(): void {
             }
           }
           if (!seqLogits) return face;
-          // EMA over sequence outputs for better detection (0.3 same as FaceTracker BOX_SMOOTHING)
-          entry.emaLogits = lerpFloat32(entry.emaLogits, seqLogits, 0.3);
+          // EMA over sequence logits — 0.15 slower than FaceTracker 0.3 to damp GRU jitter
+          entry.emaLogits = lerpFloat32(entry.emaLogits, seqLogits, TEMP_EMA_ALPHA);
           const seqOut = entry.emaLogits ?? seqLogits;
-          const { label: seqLabel, confidence: seqConf } = sequenceLogitsToLabel(seqOut);
-          return { ...face, label: seqLabel, confidence: seqConf };
+          const { label: rawSeqLabel, confidence: rawSeqConf } = sequenceLogitsToLabel(seqOut);
+          // Gate: don't let low-confidence temporal override a stable single-frame result.
+          // This fixes "very low confident for lots of emotion" — GRU softmax is often flat
+          // (0.25-0.40) in the wild vs CREMA clean. Require effectiveThreshold, otherwise keep tracker label.
+          const effectiveThreshold = Math.min(0.9, Math.max(0.2, confidenceThreshold + calibrationOffset));
+          let gatedLabel = rawSeqLabel;
+          let gatedConf = rawSeqConf;
+          if (rawSeqConf < effectiveThreshold) {
+            gatedLabel = "uncertain";
+            // keep low conf for display if we do switch to uncertain, but don't force override if tracker is certain
+          }
+          // Debounce temporal same as FaceTracker: hold + 2-frame pending to avoid per-tick flicker
+          let tState = temporalState.get(face.id);
+          if (!tState) {
+            tState = { displayed: face.label, changedAt: nowMs, pending: gatedLabel, pendingCount: 1, pendingConf: gatedConf };
+            temporalState.set(face.id, tState);
+            // First temporal tick: keep tracker label until stable
+            if (gatedLabel !== face.label) return face;
+            // If agrees, still need to record but no change
+            return face;
+          }
+          if (gatedLabel === tState.pending) {
+            tState.pendingCount += 1;
+            tState.pendingConf = gatedConf;
+          } else {
+            tState.pending = gatedLabel;
+            tState.pendingCount = 1;
+            tState.pendingConf = gatedConf;
+          }
+          if (gatedLabel === tState.displayed) {
+            tState.pendingCount = 0;
+          }
+          const canChange = nowMs - tState.changedAt >= TEMP_HOLD_MS;
+          const stable = tState.pendingCount >= TEMP_STABLE_FRAMES;
+          const shouldChange = tState.pending !== tState.displayed && canChange && stable;
+          if (shouldChange) {
+            tState.displayed = tState.pending;
+            tState.changedAt = nowMs;
+            tState.pendingCount = 0;
+          }
+          // If gating kept low-conf uncertain but tracker was certain and displayed hasn't switched, keep tracker confidence
+          if (tState.displayed === face.label) {
+            return face;
+          }
+          // Low-conf gate: if pending is uncertain with < threshold, don't override a certain tracker label until hold expires
+          if (tState.displayed === "uncertain" && face.label !== "uncertain") {
+            // already handled via shouldChange gate above; if we are here, hold allowed the switch
+          }
+          const finalConf = tState.displayed === tState.pending ? tState.pendingConf : face.confidence;
+          return { ...face, label: tState.displayed, confidence: finalConf };
         }),
       );
-      // Evict sequenceCache for faces no longer tracked
+      // Evict sequenceCache + temporalState for faces no longer tracked
       const aliveIds = new Set(faces.map((f) => f.id));
       for (const id of [...sequenceCache.keys()]) if (!aliveIds.has(id)) sequenceCache.delete(id);
+      for (const id of [...temporalState.keys()]) if (!aliveIds.has(id)) temporalState.delete(id);
       // Adaptive interval: idle -> slow, 1 face -> fast, multi -> medium
       detectionIntervalMs = getAdaptiveInterval(faces.length);
 

@@ -132,6 +132,35 @@ async function ensureOptionalHostPermission(tab: chrome.tabs.Tab): Promise<void>
   throw new Error("Permission granted — please reload this page and click Start again.");
 }
 
+async function ensureContentScript(tabId: number): Promise<void> {
+  // After an extension reload, content scripts in open tabs are orphaned until reload.
+  // Also after optional_host_permissions grant, the script isn't present until navigation.
+  // Probe with a lightweight ping; if no listener, inject programmatically.
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: "ping" });
+    return;
+  } catch {
+    // No listener — try to inject. Resolve manifest's content_scripts js dynamically so hash changes don't break.
+    const manifest = chrome.runtime.getManifest() as { content_scripts?: { js?: string[] }[] };
+    const files = manifest.content_scripts?.[0]?.js;
+    if (!files || files.length === 0) {
+      throw new Error("Overlay not reachable — please reload this page and click Start again.");
+    }
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files });
+    } catch {
+      throw new Error("Overlay not reachable — please reload this page and click Start again.");
+    }
+    // Verify the injection succeeded — wait a tick for the listener to register.
+    await new Promise((r) => setTimeout(r, 120));
+    try {
+      await chrome.tabs.sendMessage(tabId, { type: "ping" });
+    } catch {
+      throw new Error("Overlay not reachable — please reload this page and click Start again.");
+    }
+  }
+}
+
 async function startDetection(tabId: number): Promise<void> {
   let streamId: string;
   let captureSource: "tab" | "desktop" = "tab";
@@ -153,6 +182,10 @@ async function startDetection(tabId: number): Promise<void> {
     captureSource = "desktop";
   }
   await ensureOffscreenDocument();
+  // Ensure the content overlay is reachable before we start producing frames for it —
+  // fixes "overlay doesn't appear when I switch to another tab after stopping in the first".
+  // The previous tab's stop removed its canvas; the new tab may be orphaned after an extension reload.
+  await ensureContentScript(tabId);
 
   const tab = await chrome.tabs.get(tabId);
   const session = await createSession(tab.title ?? tab.url ?? "Untitled tab");
@@ -230,7 +263,21 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
     void (async () => {
       const activeTabId = await getActiveTabId();
       if (activeTabId === null) return;
-      chrome.tabs.sendMessage(activeTabId, message).catch(() => {});
+      try {
+        await chrome.tabs.sendMessage(activeTabId, message);
+      } catch {
+        // Content script orphaned (extension reload) — lazily re-inject and retry once; swallow only if tab closed.
+        try {
+          const manifest = chrome.runtime.getManifest() as { content_scripts?: { js?: string[] }[] };
+          const files = manifest.content_scripts?.[0]?.js;
+          if (files?.length) await chrome.scripting.executeScript({ target: { tabId: activeTabId }, files });
+          await new Promise((r) => setTimeout(r, 80));
+          await chrome.tabs.sendMessage(activeTabId, message);
+        } catch {
+          // Tab may have navigated/closed mid-delivery; queue an error for popup so user sees why overlay is blank.
+          await setLastError("Overlay not reachable — reload the tab and click Start again.").catch(() => {});
+        }
+      }
       chrome.runtime.sendMessage(message).catch(() => {});
     })();
     return false;
@@ -240,7 +287,17 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
     void (async () => {
       const activeTabId = await getActiveTabId();
       if (activeTabId === null) return;
-      chrome.tabs.sendMessage(activeTabId, message).catch(() => {});
+      try {
+        await chrome.tabs.sendMessage(activeTabId, message);
+      } catch {
+        try {
+          const manifest = chrome.runtime.getManifest() as { content_scripts?: { js?: string[] }[] };
+          const files = manifest.content_scripts?.[0]?.js;
+          if (files?.length) await chrome.scripting.executeScript({ target: { tabId: activeTabId }, files });
+          await new Promise((r) => setTimeout(r, 80));
+          await chrome.tabs.sendMessage(activeTabId, message);
+        } catch {}
+      }
     })();
     return false;
   }

@@ -15,7 +15,7 @@ const FADE_DURATION_MS = 380;
 const TEAR_SPAWN_MS = 420;
 const STEAM_SPAWN_MS = 380;
 
-let overlayStyle: OverlayStyle = "label";
+let overlayStyle: OverlayStyle = "animated";
 let devMode = false;
 let lastFaces: FaceExpression[] = [];
 
@@ -29,6 +29,7 @@ interface FaceAnimState {
 const faceAnimState = new Map<number, FaceAnimState>();
 let pulseRafHandle: number | null = null;
 const fadingFaces = new Map<number, { face: FaceExpression; disappearedAt: number }>();
+const enterState = new Map<number, number>(); // faceId -> first seen at
 interface Particle {
   x: number;
   y: number;
@@ -57,6 +58,12 @@ const lastNeutralSpawn = new Map<number, number>();
 
 function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
+}
+function easeOutQuart(t: number): number {
+  return 1 - Math.pow(1 - t, 4);
+}
+function easeOutExpo(t: number): number {
+  return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
 }
 
 // Overshoot-then-settle easing, for a bouncy "pop" on the emoji overlay style.
@@ -196,8 +203,20 @@ function getOverlayCanvas(): HTMLCanvasElement {
   return canvas;
 }
 
-function drawLabelStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rect: DOMRect, pulse: number): void {
+function drawLabelStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rect: DOMRect, pulse: number, enter: number): void {
   const color = colorForId(face.id);
+  // Entrance: scale from 0.92 + fade
+  const enterScale = enter < 1 ? 0.92 + easeOutQuart(enter) * 0.08 : 1;
+  const enterAlpha = enter < 1 ? easeOutQuart(enter) : 1;
+  ctx.save();
+  if (enterScale !== 1) {
+    const cx = rect.x + rect.width / 2;
+    const cy = rect.y + rect.height / 2;
+    ctx.translate(cx, cy);
+    ctx.scale(enterScale, enterScale);
+    ctx.translate(-cx, -cy);
+  }
+  ctx.globalAlpha *= enterAlpha;
   // High-contrast double stroke for colorblind / low-vision
   ctx.save();
   ctx.lineWidth = 4;
@@ -209,13 +228,15 @@ function drawLabelStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rec
   ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
 
   if (pulse > 0) {
-    const expand = easeOutCubic(1 - pulse) * 10;
+    const expand = easeOutQuart(1 - pulse) * 10;
     ctx.save();
-    ctx.globalAlpha = pulse * 0.7;
+    ctx.globalAlpha = pulse * 0.55;
     ctx.lineWidth = 3;
+    // pulse is faster out (75% of enter)
     ctx.strokeRect(rect.x - expand, rect.y - expand, rect.width + expand * 2, rect.height + expand * 2);
     ctx.restore();
   }
+  ctx.restore();
 
   ctx.font = "14px system-ui, sans-serif";
   ctx.textBaseline = "bottom";
@@ -246,7 +267,7 @@ function drawLabelStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rec
   ctx.fillText(text, labelX + 4, labelY - 2);
 }
 
-function drawEmojiStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rect: DOMRect, pulse: number): void {
+function drawEmojiStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rect: DOMRect, pulse: number, enter: number): void {
   const fontSize = Math.min(40, Math.max(16, rect.width * 0.35));
   let centerX = rect.x + rect.width / 2;
   let centerY = rect.y - fontSize * 0.6;
@@ -255,14 +276,18 @@ function drawEmojiStyle(ctx: CanvasRenderingContext2D, face: FaceExpression, rec
   // Clamp to viewport with padding, avoid bottom toolbar (80px)
   centerX = Math.max(fontSize * 0.6, Math.min(centerX, window.innerWidth - fontSize * 0.6));
   centerY = Math.max(fontSize * 0.6, Math.min(centerY, window.innerHeight - 70 - fontSize * 0.6));
+  // Entrance: fade + slide up 8px
+  const enterY = enter < 1 ? (1 - easeOutQuart(enter)) * 8 : 0;
+  const enterA = enter < 1 ? easeOutQuart(enter) : 1;
   // Bounces in with a slight overshoot right when the expression changes, settles to
   // its resting scale (1) once the pulse decays — makes a label swap feel alive
   // instead of the emoji just silently flipping to a different glyph.
   const scale = pulse > 0 ? easeOutBack(1 - pulse) : 1;
 
   ctx.save();
-  ctx.translate(centerX, centerY);
+  ctx.translate(centerX, centerY + enterY);
   ctx.scale(scale, scale);
+  ctx.globalAlpha *= enterA;
   ctx.font = `${fontSize}px system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -372,6 +397,16 @@ function drawFaces(faces: FaceExpression[]): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
+  // Track enter for new faces (300ms fade + scale)
+  for (const f of faces) if (!enterState.has(f.id)) enterState.set(f.id, now);
+  for (const id of [...enterState.keys()]) if (!incomingIds.has(id) && !fadingFaces.has(id)) enterState.delete(id);
+  const enterFor = (id: number): number => {
+    if (reduceMotion) return 1;
+    const t0 = enterState.get(id);
+    if (t0 === undefined) return 1;
+    return Math.min(1, (now - t0) / 300);
+  };
+
   const anyPulseActive = updateAnimState(faces);
   const reduceMotion = prefersReducedMotion();
 
@@ -380,14 +415,15 @@ function drawFaces(faces: FaceExpression[]): void {
   ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
   const drawFaceWithAlpha = (face: FaceExpression, rect: DOMRect, alpha: number, pulse: number): void => {
+    const enter = enterFor(face.id);
     ctx.save();
     ctx.globalAlpha = alpha;
     if (overlayStyle === "animated") {
       // No box/label in animated — only particles below
     } else if (overlayStyle === "emoji") {
-      drawEmojiStyle(ctx, face, rect, pulse);
+      drawEmojiStyle(ctx, face, rect, pulse, enter);
     } else {
-      drawLabelStyle(ctx, face, rect, pulse);
+      drawLabelStyle(ctx, face, rect, pulse, enter);
     }
     ctx.restore();
     if (devMode) {
@@ -398,15 +434,27 @@ function drawFaces(faces: FaceExpression[]): void {
     }
     // Expression extras — only in animated mode, respects reduced motion
     if (!reduceMotion && overlayStyle === "animated") {
-      // --- sad: sticky tears that cling to cheek and slide with face ---
+      // --- sad: improvised — wobble eye welling + glistening trail + splash + soft blue halo ---
       if (face.label === "sad") {
         let list = tearParticles.get(face.id) ?? [];
         const lastSpawn = lastTearSpawn.get(face.id) ?? 0;
         if (now - lastSpawn > TEAR_SPAWN_MS) {
           const side = (list.length % 2 === 0 ? -1 : 1) as number;
-          const ax = 0.32 + side * 0.12;
-          const ay = 0.38;
-          const p: Particle = { x: 0, y: 0, vy: 0.32 + Math.random() * 0.18, life: 1, maxLife: 1, size: Math.max(6, rect.width * 0.085), ax, ay, fall: 0 };
+          const ax = 0.30 + side * 0.14; // a bit wider, more cartoon
+          const ay = 0.34; // start higher (under eye)
+          const p: Particle = {
+            x: 0,
+            y: 0,
+            vy: 0.28 + Math.random() * 0.22,
+            life: 1,
+            maxLife: 1,
+            size: Math.max(7, rect.width * 0.095),
+            ax,
+            ay,
+            fall: 0,
+          } as Particle & { sway?: number; stretch?: number; splash?: number };
+          (p as unknown as { sway: number }).sway = side * (0.6 + Math.random() * 0.4);
+          (p as unknown as { stretch: number }).stretch = 1;
           p.x = rect.x + ax * rect.width;
           p.y = rect.y + ay * rect.height;
           list.push(p);
@@ -414,20 +462,139 @@ function drawFaces(faces: FaceExpression[]): void {
           tearParticles.set(face.id, list);
         }
         list = tearParticles.get(face.id) ?? [];
+        // soft blue halo / rain cloud puff above head
+        const haloAlpha = alpha * 0.18;
+        ctx.save();
+        ctx.globalAlpha = haloAlpha;
+        ctx.fillStyle = "#7eb8ff";
+        ctx.shadowColor = "#7eb8ff";
+        ctx.shadowBlur = 18;
+        const hx = rect.x + rect.width / 2;
+        const hy = rect.y + rect.height * 0.18;
+        ctx.beginPath();
+        ctx.ellipse(hx, hy, rect.width * 0.42, rect.height * 0.14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        // tiny cloud above head (3 puffs)
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.42;
+        ctx.fillStyle = "#e6eef8";
+        ctx.strokeStyle = "rgba(180,200,220,0.9)";
+        ctx.lineWidth = 1;
+        const cx = rect.x + rect.width / 2;
+        const cy = rect.y - rect.height * 0.10;
+        const cr = rect.width * 0.18;
+        ctx.beginPath();
+        ctx.arc(cx - cr * 0.55, cy + 4, cr * 0.7, 0, Math.PI * 2);
+        ctx.arc(cx + cr * 0.55, cy + 4, cr * 0.7, 0, Math.PI * 2);
+        ctx.arc(cx, cy - cr * 0.18, cr * 0.85, 0, Math.PI * 2);
+        ctx.arc(cx, cy + 6, cr * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        // eye welling glint before first drop (when list small)
+        if (list.length < 2) {
+          const glintAlpha = alpha * (0.5 + Math.sin(now * 0.008) * 0.2);
+          ctx.save();
+          ctx.globalAlpha = glintAlpha;
+          ctx.fillStyle = "rgba(140,190,255,0.9)";
+          for (const side of [-1, 1] as const) {
+            const gx = rect.x + (0.30 + side * 0.14) * rect.width;
+            const gy = rect.y + 0.36 * rect.height;
+            ctx.beginPath();
+            ctx.arc(gx, gy - 2, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "rgba(255,255,255,0.95)";
+            ctx.beginPath();
+            ctx.arc(gx - 0.8, gy - 2.6, 1.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "rgba(140,190,255,0.9)";
+          }
+          ctx.restore();
+        }
         const next: Particle[] = [];
         for (const p of list) {
           const ax = p.ax ?? 0.32;
           const ay = p.ay ?? 0.38;
-          p.fall = (p.fall ?? 0) + p.vy * 0.9;
-          p.vy += 0.018;
-          p.life -= 0.011;
-          // sticky: recompute absolute from current face rect + fall
-          p.x = rect.x + ax * rect.width + Math.sin(now * 0.004 + ax * 10) * 0.4;
+          const sway = (p as unknown as { sway?: number }).sway ?? 0;
+          p.fall = (p.fall ?? 0) + p.vy * 0.95;
+          p.vy += 0.022; // slightly faster gravity
+          p.life -= 0.0105;
+          // stretch grows with speed for cartoon "teardrop tail"
+          (p as unknown as { stretch: number }).stretch = 1 + Math.min(0.55, p.vy * 2.2);
+          const prevX = p.x;
+          const prevY = p.y;
+          // sticky recompute + gentle sway + tiny tremble
+          p.x = rect.x + ax * rect.width + Math.sin(now * 0.005 + ax * 12) * (0.7 + Math.abs(sway) * 0.4) + Math.sin(now * 0.02) * 0.2;
           p.y = rect.y + ay * rect.height + (p.fall ?? 0);
-          if (p.life > 0 && p.y < rect.y + rect.height + 16) {
+          const nearChin = p.y > rect.y + rect.height - 6;
+          if (p.life > 0 && p.y < rect.y + rect.height + 22) {
             const a = p.life * alpha;
-            // slight stretch as it falls
-            drawTearShape(ctx, p.x, p.y, p.size, a);
+            // trailing glisten line
+            if (!nearChin) {
+              ctx.save();
+              ctx.globalAlpha = a * 0.28;
+              ctx.strokeStyle = "#a8d0ff";
+              ctx.lineWidth = 2;
+              ctx.lineCap = "round";
+              ctx.beginPath();
+              ctx.moveTo(prevX, prevY - p.size * 0.3);
+              ctx.lineTo(p.x, p.y - p.size * 0.55);
+              ctx.stroke();
+              // second shimmer
+              ctx.globalAlpha = a * 0.14;
+              ctx.strokeStyle = "white";
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(prevX + 1, prevY);
+              ctx.lineTo(p.x + 1, p.y - 4);
+              ctx.stroke();
+              ctx.restore();
+            }
+            // splash ripple at chin
+            if (nearChin) {
+              const t = Math.min(1, (p.fall ?? 0) / (rect.height * 0.62));
+              const splash = 1 - t * 0.6;
+              if (p.life > 0.25) {
+                ctx.save();
+                ctx.globalAlpha = a * 0.45 * splash;
+                ctx.strokeStyle = "#7eb8ff";
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                const sx = p.x;
+                const sy = rect.y + rect.height - 2;
+                ctx.ellipse(sx, sy, 10 + (1 - p.life) * 14, 3 + (1 - p.life) * 4, 0, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+                // tiny bounce droplets
+                if (Math.random() > 0.88) {
+                  ctx.save();
+                  ctx.globalAlpha = a * 0.55;
+                  ctx.fillStyle = "#8ec2ff";
+                  ctx.beginPath();
+                  ctx.arc(sx + (Math.random() - 0.5) * 10, sy - 4 - Math.random() * 6, 1.4, 0, Math.PI * 2);
+                  ctx.fill();
+                  ctx.restore();
+                }
+              }
+            }
+            // stretch the tear shape vertically as it accelerates
+            ctx.save();
+            const stretch = (p as unknown as { stretch?: number }).stretch ?? 1;
+            ctx.translate(p.x, p.y);
+            ctx.scale(1, stretch);
+            ctx.translate(-p.x, -p.y);
+            drawTearShape(ctx, p.x, p.y - (stretch - 1) * p.size * 0.35, p.size, a);
+            ctx.restore();
+            // extra sparkle on tail
+            if (!nearChin && p.life > 0.5) {
+              ctx.save();
+              ctx.globalAlpha = a * 0.55;
+              ctx.fillStyle = "white";
+              ctx.beginPath();
+              ctx.arc(p.x - p.size * 0.18, p.y - p.size * 0.45, 1.2, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
             next.push(p);
           }
         }
@@ -594,44 +761,53 @@ function drawFaces(faces: FaceExpression[]): void {
         disgustParticles.delete(face.id);
         lastDisgustSpawn.delete(face.id);
       }
-      // --- surprised: BIG burst clearly ABOVE head ---
-      if (face.label === "surprised") {
+      // --- surprised removed (6-class) — "!" burst kept for fearful only ---
+      // Product is 6-class (no surprised output), 7th logit kept only as temporal feature. Surprised normalized to uncertain at source.
+      if (face.label === "fearful") {
         const list = starParticles.get(face.id) ?? [];
         const lastSpawn = lastStarSpawn.get(face.id) ?? 0;
-        // burst every 600ms while surprised holds
-        if (now - lastSpawn > 600 && list.length === 0) {
+        const isFearful = true; // only fearful reaches here now
+        // burst every 450ms for fearful (more urgent)
+        if (now - lastSpawn > 450 && list.length === 0) {
           const cx = rect.x + rect.width / 2;
           const cy = rect.y - rect.height * 0.22; // well above forehead, not on eye
           for (let i = 0; i < 9; i++) {
             const angle = (i / 9) * Math.PI * 2 + Math.random() * 0.2;
-            const dist = rect.width * 0.55;
+            const dist = rect.width * 0.45;
             list.push({ x: cx + Math.cos(angle) * dist * 0.45, y: cy + Math.sin(angle) * dist * 0.28, vy: -0.6 - Math.random() * 0.9, life: 1, maxLife: 1, size: 9 + Math.random() * 6 } as unknown as Particle);
-            (list[list.length - 1] as unknown as { vx: number }).vx = Math.cos(angle) * 1.6;
+            (list[list.length - 1] as unknown as { vx: number }).vx = Math.cos(angle) * 1.2;
           }
-          // center "!"
-          list.push({ x: cx, y: cy - 4, vy: -0.4, life: 1, maxLife: 1, size: rect.width * 0.32 } as Particle);
+          // center "!" — smaller + tremble for fearful
+          const centerSize = rect.width * 0.24;
+          const centerText = "!";
+          list.push({ x: cx, y: cy - 4, vy: -0.4, life: 1, maxLife: 1, size: centerSize } as Particle & { tremble?: number; text?: string });
+          (list[list.length - 1] as unknown as { tremble: number }).tremble = isFearful ? 1 : 0;
+          (list[list.length - 1] as unknown as { text: string }).text = centerText;
           lastStarSpawn.set(face.id, now);
           starParticles.set(face.id, list);
         }
         const next: Particle[] = [];
         for (const p of list) {
           const vx = (p as unknown as { vx: number }).vx ?? 0;
-          p.x += vx;
+          const tremble = (p as unknown as { tremble?: number }).tremble ?? 0;
+          p.x += vx + (tremble ? (Math.random() - 0.5) * 1.8 : 0);
           p.y += p.vy;
           p.vy += 0.07;
           p.life -= 0.022;
           if (p.life > 0) {
             if (p.size > rect.width * 0.18) {
+              const text = (p as unknown as { text?: string }).text ?? "!";
               ctx.save();
               ctx.globalAlpha = p.life * alpha;
-              ctx.fillStyle = "#ff3b30";
+              ctx.fillStyle = "#a78bfa"; // purple fearful
               ctx.strokeStyle = "white";
               ctx.lineWidth = 2;
               ctx.font = `900 ${p.size}px system-ui`;
               ctx.textAlign = "center";
               ctx.textBaseline = "middle";
-              ctx.strokeText("!", p.x, p.y);
-              ctx.fillText("!", p.x, p.y);
+              if (tremble) ctx.translate((Math.random() - 0.5) * 1.2, 0);
+              ctx.strokeText(text, p.x, p.y);
+              ctx.fillText(text, p.x, p.y);
               ctx.restore();
             } else {
               drawSparkle(ctx, p.x, p.y, p.size, p.life * alpha, p.life * 6 + (p.x % 4));
@@ -675,9 +851,6 @@ function drawFaces(faces: FaceExpression[]): void {
       } else {
         neutralParticles.delete(face.id);
         lastNeutralSpawn.delete(face.id);
-      }
-      if (face.label === "uncertain") {
-        // no particles for uncertain in this build
       }
     } else {
       // not animated — clear all particles
@@ -747,7 +920,10 @@ function drawFaces(faces: FaceExpression[]): void {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: ExtensionMessage) => {
+chrome.runtime.onMessage.addListener((message: ExtensionMessage & { type: string }) => {
+  if ((message as { type: string }).type === "ping") {
+    return false;
+  }
   if (message.type === "expression-results") {
     drawFaces(message.faces);
   } else if (message.type === "debug-classifier-image") {
