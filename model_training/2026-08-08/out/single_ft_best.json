@@ -1,0 +1,9 @@
+{
+  "joint": 0.502,
+  "fer": 0.506,
+  "crema": 0.404,
+  "best": 0.502,
+  "params": 454,
+  "head": "mlp",
+  "frozen_joint": 0.442
+}

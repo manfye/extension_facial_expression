@@ -1,0 +1,17 @@
+{
+  "joint_val": 0.394,
+  "fer_val": 0.396,
+  "crema_val": 0.36,
+  "per_cls": [
+    0.159,
+    0.129,
+    0.224,
+    0.648,
+    0.567,
+    0.199
+  ],
+  "best": 0.394,
+  "params": 477830,
+  "frozen_crema_single_actor": 0.456,
+  "model": "TinyMobileFER 6-class 48 joint FER+CREMA"
+}

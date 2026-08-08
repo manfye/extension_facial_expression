@@ -1,0 +1,80 @@
+[
+  {
+    "model": "frozen_MobileFaceNet_4.6M (joint 26916)",
+    "params": 4600000,
+    "head": "none",
+    "train": "FER25616+CREMA1500",
+    "val_joint": "0.442",
+    "val_fer": "0.443",
+    "val_crema": "0.396",
+    "frozen_joint": "0.442",
+    "delta": "-",
+    "per_cls": "-",
+    "note": "frozen argmax 6/7"
+  },
+  {
+    "model": "FT_linear_7->6",
+    "params": 48,
+    "head": "linear 7->6",
+    "train": "FER25616+CREMA1500 26891/6494",
+    "val_joint": "0.489",
+    "val_fer": "0.491",
+    "val_crema": "0.409",
+    "frozen_joint": "0.442",
+    "delta": "+0.047",
+    "per_cls": "[0.29,0.122,0.25,0.786,0.497,0.437]",
+    "note": "FT head linear 2.2KB"
+  },
+  {
+    "model": "FT_mlp_7->16->6",
+    "params": 230,
+    "head": "mlp 7->16->6",
+    "train": "FER25616+CREMA1500 26891/6494",
+    "val_joint": "0.498",
+    "val_fer": "0.501",
+    "val_crema": "0.418",
+    "frozen_joint": "0.442",
+    "delta": "+0.056",
+    "per_cls": "[0.289,0.143,0.218,0.802,0.561,0.423]",
+    "note": "FT head mlp 5.4KB BEST FT"
+  },
+  {
+    "model": "scratch_Tiny_33K_joint_48",
+    "params": 33926,
+    "head": "scratch",
+    "train": "FER4000+CREMA1500",
+    "val_joint": "0.321",
+    "val_fer": "0.325",
+    "val_crema": "0.213",
+    "frozen_joint": "0.442",
+    "delta": "-0.121",
+    "per_cls": "-",
+    "note": "scratch underfits"
+  },
+  {
+    "model": "scratch_Large_478K_joint_48",
+    "params": 477830,
+    "head": "scratch",
+    "train": "FER4000+CREMA1500",
+    "val_joint": "0.394",
+    "val_fer": "0.396",
+    "val_crema": "0.360",
+    "frozen_joint": "0.442",
+    "delta": "-0.048",
+    "per_cls": "-",
+    "note": "best scratch < FT"
+  },
+  {
+    "model": "FT_mlp_7->32->6_full",
+    "params": 454,
+    "head": "mlp 7->32->6",
+    "train": "FER25616+CREMA7442 26891+?",
+    "val_joint": "0.502",
+    "val_fer": "0.506",
+    "val_crema": "0.404",
+    "frozen_joint": "0.442",
+    "delta": "+0.060",
+    "per_cls": "[0.285,0.143,0.244,0.791,0.521,0.476]",
+    "note": "FT full 7442 CREMA 5.5KB BEST FT full"
+  }
+]

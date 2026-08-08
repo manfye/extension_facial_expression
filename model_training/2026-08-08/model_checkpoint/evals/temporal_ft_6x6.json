@@ -1,0 +1,30 @@
+{
+  "model": "temporal_ft_6x6 gru32 19K 6x6->6",
+  "single_ft_random": 0.513,
+  "temporal_ft_random": 0.651,
+  "single_ft_actor": 0.491,
+  "temporal_ft_actor": 0.65,
+  "delta_random": 0.138,
+  "delta_actor": 0.159,
+  "per_class_random": {
+    "angry": 0.661,
+    "disgust": 0.695,
+    "fearful": 0.573,
+    "happy": 0.9,
+    "neutral": 0.648,
+    "sad": 0.431
+  },
+  "per_class_actor": {
+    "angry": 0.648,
+    "disgust": 0.712,
+    "fearful": 0.568,
+    "happy": 0.912,
+    "neutral": 0.629,
+    "sad": 0.428
+  },
+  "n_random": 1488,
+  "n_actor": 1463,
+  "original_single_actor": 0.432,
+  "original_seq_actor": 0.707,
+  "note": "FT head 7->32->6 + temporal 6x6 gru32, actor split 91 actors 80/20 seed0"
+}

@@ -307,6 +307,24 @@ class TinyMobileFER(nn.Module):
         x=self.features(x)
         return self.fc(x.view(x.size(0),-1))
 
+class LargeMobileFER(nn.Module):
+    # ~300K params, better for 112, still <1MB
+    def __init__(self, num_classes=6):
+        super().__init__()
+        self.features=nn.Sequential(
+            nn.Conv2d(3,32,3,stride=2,padding=1), nn.BatchNorm2d(32), nn.ReLU(inplace=True), # 56/24
+            nn.Conv2d(32,64,3,stride=2,padding=1), nn.BatchNorm2d(64), nn.ReLU(inplace=True), # 28/12
+            nn.Conv2d(64,128,3,stride=1,padding=1), nn.BatchNorm2d(128), nn.ReLU(inplace=True),
+            nn.Conv2d(128,128,3,stride=2,padding=1,groups=128), nn.Conv2d(128,128,1), nn.BatchNorm2d(128), nn.ReLU(inplace=True), # 14/6
+            nn.Conv2d(128,256,3,stride=1,padding=1), nn.BatchNorm2d(256), nn.ReLU(inplace=True),
+            nn.Conv2d(256,256,3,stride=2,padding=1,groups=256), nn.Conv2d(256,256,1), nn.BatchNorm2d(256), nn.ReLU(inplace=True), # 7/3
+            nn.AdaptiveAvgPool2d(1),
+        )
+        self.fc=nn.Sequential(nn.Dropout(0.2), nn.Linear(256,num_classes))
+    def forward(self,x):
+        x=self.features(x)
+        return self.fc(x.view(x.size(0),-1))
+
 def evaluate(model, loader, device):
     model.eval()
     correct=0; total=0
@@ -339,6 +357,7 @@ def main():
     ap.add_argument("--crema_max", type=int, default=2000, help="CREMA clips max for speed")
     ap.add_argument("--crema_cache", default="/tmp/crema_joint_cache.npz")
     ap.add_argument("--pad", type=float, default=0.35)
+    ap.add_argument("--model", default="tiny", choices=["tiny","large"])
     args=ap.parse_args()
 
     if not HAS:
@@ -385,9 +404,10 @@ def main():
     fer_val_loader=DataLoader(fer_val, batch_size=args.batch, shuffle=False, num_workers=0)
     crema_val_loader=DataLoader(crema_val, batch_size=args.batch, shuffle=False, num_workers=0) if n_crema>0 else None
 
-    model=TinyMobileFER(num_classes=6).to(device)
+    ModelCls = LargeMobileFER if args.model=="large" else TinyMobileFER
+    model=ModelCls(num_classes=6).to(device)
     n_params=sum(p.numel() for p in model.parameters())
-    print(f"[joint] model TinyMobileFER {n_params} (~{n_params*4/1024:.1f}KB) img {args.img_size}")
+    print(f"[joint] model {ModelCls.__name__} {n_params} (~{n_params*4/1024:.1f}KB) img {args.img_size}")
     opt=torch.optim.Adam(model.parameters(), lr=args.lr)
     crit=nn.CrossEntropyLoss()
 

@@ -1,0 +1,6 @@
+model,params,img,train,val_joint,val_fer,val_crema,per_cls,note
+frozen_MobileFaceNet_4.6M,4600000,112,CREMA 7442 actor 91,0.456,-,0.456,[0.52 happy_neutral 0.517],eval.py actor_split best_single
+Tiny_33K_FERonly_48,33926,48,FER 8k/2k,0.321,0.325,-,"[0.101,0.068,0.095,0.823,0.172,0.11]",FER only underfits
+Tiny_33K_joint_48,33926,48,FER4000+CREMA1500 5275/6494,0.321,0.325,0.213,"[0.101,0.068,0.095,0.823,0.172,0.11]",joint tiny still 32%
+Large_478K_joint_48,477830,48,FER4000+CREMA1500 5275/6494,0.394,0.396,0.360,"[0.159,0.129,0.224,0.648,0.567,0.199]","best scratch, still < frozen 0.456"
+Large_478K_joint_112,477830,112,FER4000+CREMA1500 5275/6494,0.270,0.273,0.178,-,"112 slower 339s/ep, worse"

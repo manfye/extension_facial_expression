@@ -124,6 +124,8 @@ because a service worker has no DOM/canvas/WebGL access, so capture + ML inferen
 - **`src/lib/messaging.ts`** — the `ExtensionMessage` discriminated union is the single source of truth for
   every message shape crossing a context boundary. Extend this first when adding new cross-context behavior.
 
+- **Single FT head (FT/LoRA-lite) — best single 50.2% joint (FT 7→32→6 454 params 5.5KB) vs frozen 44.2% / scratch 39.4%:** `model_training/train_single_ft.py` freezes `facial_expression_recognition_mobilefacenet_2022july.onnx` 4.6M (7 logits 112 RGB `((x/255)-0.5)/0.5`), trains tiny `7→16→6` (230 params 5.4KB) / `7→32→6` (454 params 5.5KB) MLP on joint logits `FER 25k (gray 48→112 GRAY2BGR) + CREMA 7442 YuNet 112 (crema_joint_cache_1500_112.npz 41M → crema_logits_1500.npz 1500×7)` → `26891 train / 6494 val` (FER+CREMA 85/15). Caches `fer_logits_*.npz` (25k×7). `UV_CACHE_DIR=.tmp-cache uv run --python 3.12 --project model_training python -u train_single_ft.py --head mlp --hidden 32 --crema_max 7442` (30 epochs ~0.2s/epoch train, ~1 min/4k generation). Results `docs/evals/single_ft_crema_fer.csv/json` `model_training/out/single_ft_best.onnx` `logits7 [batch,7]→[batch,6]`: `frozen 0.442 → FT linear 0.489 (+4.7pp) → FT mlp 16 0.498 (+5.6pp) → FT mlp 32 full 7442 0.502 (+6.0pp)` (FER 0.506 CREMA 0.404). `7` is `[angry, disgust, fearful, happy, neutral, sad, surprised]` kept as input, `32` hidden ReLU, `6` is product `[angry, disgust, fearful, happy, neutral, sad]`. Scratch `Tiny 33K` 0.321 / `Large 478K` 0.394 fail vs FT, so FT beats scratch. Next to push `50%→60%` is full backbone LoRA rank-4 on convs with class-weight (disgust 438 vs happy 7166). See `training_model.md` §4.6. FT head can be tested without retraining (`single 0.449→0.500`) but temporal needs retraining on `6×6` (`0.411→0.650`); **adjusted** `temporal_ft_6x6` `6×6→6` `gru32` `19K` replaces collapse, now `single FT 0.491→0.650 actor` (`0.500→0.655 random`) — **adjusted to 6-in** `public/models/single_ft_head.onnx` + `public/models/temporal_ft_6x6.onnx` vs legacy `sequence_head.onnx` `7-in` `0.655` — see `training_model.md` §4.6.
+
 - **`src/lib/expression-model.ts`** — the ONNX Runtime Web wrapper. Preprocessing here is load-bearing and
   must exactly match the reference OpenCV implementation: 112×112 RGB crop, NCHW, normalized to
   `((x/255) - 0.5) / 0.5`, output is *raw logits* (not softmax) over the 7 classes in the exact order
@@ -135,7 +137,7 @@ because a service worker has no DOM/canvas/WebGL access, so capture + ML inferen
   throw `Error: Session already started` and wedge the pipeline. Only the actual `run()` call is serialized;
   crop/preprocessing per face still happens concurrently.
 
-- **Temporal head contract** — when implemented, train the head with `X: N×6×7` from the frozen
+- **Temporal head contract — best sequence 65.5% actor (gru32 30K <50KB) vs FT single 50.2% joint:** train the head with `X: N×6×7` from the frozen
   MobileFaceNet and six-class targets `y: 0–5`; the head architecture ends in `FC 6`, and runtime
   softmax/label mapping must use only `[angry, disgust, fearful, happy, neutral, sad]`. Seven-class
   datasets must filter or explicitly handle `surprised` examples before this product head is trained.
@@ -227,6 +229,7 @@ because a service worker has no DOM/canvas/WebGL access, so capture + ML inferen
 - New pages that aren't referenced anywhere in `manifest.ts` (offscreen document, history page) don't get
   auto-discovered by `@crxjs/vite-plugin` and must be added to `vite.config.ts`'s `build.rollupOptions.input`
   by hand, or they silently won't exist in `dist/` at all.
+- **Best accuracies now:** single FT `7→32→6` 50.2% joint (FER 50.6% CREMA 40.4% on 1500 subset) vs frozen joint 44.2% (+6.0pp) / frozen CREMA actor 45.6% (7442) ; sequence `gru32` 65.5% actor (78.4% random) on 7442 6×7 is BEST OVERALL (`single 45.6%→65.5% +19.9pp`). FT head is 0.2s/epoch (7 logits) vs scratch 80-93s/epoch (48×48 images) vs 339s (112) — see `training_model.md` §4.6 and `docs/evals/single_ft_crema_fer.csv`.
 - **Tone-of-voice analysis is a stated product direction, not yet built.** There is no audio capture, no audio
   model, and no tone-related UI anywhere in this codebase today — `getUserMedia({ audio: false, ... })` in
   `src/offscreen/index.ts` explicitly opts out of audio. If this gets picked up, it's a genuinely new

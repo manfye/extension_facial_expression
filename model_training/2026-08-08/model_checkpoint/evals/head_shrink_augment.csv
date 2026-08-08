@@ -1,0 +1,7 @@
+head,augment,actor_split,size_onnx,size_data,total_bytes,single_file,single_mean_acc,single_last_acc,single_frame_acc,seq_acc,delta,happy_f1,neutral_f1,ece,lat_p95,tag
+lstm64,False,False,19175,86848,106023,False,0.444,0.435,0.379,0.784,0.349,0.955,0.764,0.0376,0.09,lstm64_rand
+lstm64,False,True,19166,86848,106014,False,0.444,0.456,0.402,0.651,0.195,0.898,0.607,0.0843,0.22,lstm64_actor
+gru32,False,True,12602,17568,30170,True,0.444,0.456,0.402,0.647,0.191,0.919,0.565,0.0545,0.05,gru32_actor
+lstm64,True,True,19181,86848,106029,False,0.444,0.456,0.402,0.601,0.145,0.917,0.494,0.0504,0.05,lstm64_aug_actor
+gru32,True,True,12592,17568,30160,True,0.444,0.456,0.402,0.586,0.13,0.916,0.525,0.0401,0.04,gru32_aug_actor
+attn,False,True,12809,1800,14609,True,0.444,0.456,0.402,0.573,0.117,0.876,0.491,0.0387,0.02,attn_actor

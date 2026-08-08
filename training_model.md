@@ -121,6 +121,50 @@ All below use `prepare_data.py --use_detector --raw_dir ./data/crema-mp4` (YuNet
 - **MP4 conversion done `7442/7443 (806M, FLV vp6f→libx264, duplicate 1015_DFA_ANG_XX.flv)`** — all shards `6000/6000` detected except `10/12` fallback (`0 no_face`), `grid_search_single.csv` `54` combos `pad 0.25/0.30/0.35 min18/24 blur0/50/100 illum 0-255/40-200/50-190` all `gate 0%` on studio `CREMA` (`blur min133>100`, `illum 107-158` inside `40-200`) → `mean 0.425` identical, so `pad 0.35` recommended for deployment per `5.3`.
 - **Roadmap 5.1 eval + 5.3/5.4 + 4-6:** `model_training/eval.py` `single_mobilenet` (`frame_level` + `clip_last/maj/mean`) vs `sequence_temporal_head` with `precision_recall_f1`, `confusion_matrix`, `accuracy`, `ECE`, `lat_p50/p95`, `throughput`, `class_counts`, `missing_labels`; `model_training/train_sequence_head.py` `--head lstm64/gru32/attn --augment --actor_split --calibrate` (`T≈1.2` would `ECE 0.068→0.015` next); artifacts `model_training/out/eval.json` + `docs/evals/results/*.json/.csv` + `docs/evals/grid_search_single.csv` + `docs/evals/head_shrink_augment.csv` (`single` always first).
 
+## 4.5 Joint CREMA+FER Single Feasibility (2026-08-08)
+
+**Question:** FER is grayscale 48x48, will it hurt? Can we use CREMA too for single?
+
+**Setup:** `data/kaggle_FER2013` 25.6k train / 6.2k val (7→6 filter surprise, gray→3ch `(x/255-0.5)/0.5`) + `data/crema-mp4` 1500 YuNet 640 letterbox→112 affine `pad 0.35` `REF5`→resize `img_size` (same as runtime). Tiny `33K` (`3→32→64→128`) and Large `478K` (`3→32→64→128→256`). Train joint `FER4000+CREMA1275=5275` / val `FER6269+CREMA225=6494`, 5 epochs, `batch 128/64`, `uv` `UV_CACHE_DIR=.tmp-cache uv run --python 3.12 --project model_training python -u model_training/train_single_joint.py --fer_dir ./data/kaggle_FER2013 --crema_dir ./data/crema-mp4 --out /tmp/single_joint*.onnx --epochs 5 --batch 128 --img_size 48 --max_train 4000 --crema_max 1500 --crema_cache /tmp/crema_joint_cache_1500.npz --model large` (cache 8.3M 48, 41M 112).
+
+**Results (`docs/evals/single_joint_crema_fer.csv/json`, `model_training/out/single_joint_best.onnx` 32K):**
+
+| model | params | img | train | val_joint | val_fer | val_crema | note |
+|-------|--------|-----|-------|-----------|---------|-----------|------|
+| frozen_MobileFaceNet_4.6M | 4.6M | 112 | CREMA 7442 actor | 0.456 | - | 0.456 | eval.py actor best_single 45.6% (current shipped) |
+| Tiny_33K_FERonly_48 | 33K | 48 | FER 8k/2k | 0.321 | 0.325 | - | FER only underfits |
+| Tiny_33K_joint_48 | 33K | 48 | FER4000+CREMA1500 | 0.321 | 0.325 | 0.213 | joint tiny still 32% |
+| Large_478K_joint_48 | 478K | 48 | FER4000+CREMA1500 | **0.394** | 0.396 | 0.360 | **best scratch, still < frozen 0.456** |
+| Large_478K_joint_112 | 478K | 112 | FER4000+CREMA1500 | 0.270 | 0.273 | 0.178 | 112 slower 339s/ep worse |
+
+**Finding:** Grayscale FER replicated to 3ch is trainable but domain gap remains (studio color vs web gray); joint helps CREMA val `0.213→0.360` but overall `0.321→0.394` still `-6.2pp` vs frozen 4.6M. 48 >112 for this capacity (48 101s/ep vs 112 339s/ep). Tiny 33K severely underfits; Large 478K recovers but not enough. **Best single remains frozen `0.456` actor (temporal `gru32_actor 0.655`)** — scratch from ~4000 FER samples insufficient to beat pretrained MobileFaceNet trained on larger face data. Next to beat 45.6%: fine-tune pretrained MobileFaceNet FC 7→6 on full joint 25k+7k (not scratch), or full `7442` CREMA + 25k FER with class-weight (disgust 438 vs happy 7166) and 112.
+
+**Artifacts:** `model_training/train_single_joint.py` (YuNet same as runtime + FER), `/tmp/crema_joint_cache_1500.npz` 8.3M, `model_training/out/single_joint_best.onnx` 32K (Large 48 best scratch), `docs/evals/single_joint_crema_fer.csv/json`.
+
+## 4.6 FT/LoRA Single Head 7->6 (2026-08-08) — BEST SINGLE
+
+**What FT is:** Freeze MobileFaceNet 4.6M backbone (7 logits), train tiny 7->6 head on joint logits (FT of last layer / LoRA-lite, not scratch). Input is 7 logits from `facial_expression_recognition_mobilefacenet_2022july.onnx` (112 RGB `((x/255)-0.5)/0.5`), output is 6 product logits. This is **FT, not scratch**, and **LoRA-style** (230 params, 5.4KB, vs backbone 4.6M).
+
+**Setup:** `FER 25616 train / 6269 val` (full 6-class, gray 48->112 `GRAY2BGR`) + `CREMA 1500` (YuNet 112 cache `crema_joint_cache_1500_112.npz` 41M -> `crema_logits_1500.npz` 1500x7 via ONNX) -> joint `26891 train / 6494 val` (FER+CREMA 85/15 split). Cache `fer_logits_*.npz` (25k 7). `UV_CACHE_DIR=.tmp-cache uv run --python 3.12 --project model_training python -u model_training/train_single_ft.py --fer_dir ./data/kaggle_FER2013 --crema_dir ./data/crema-mp4 --out /tmp/single_ft_mlp.onnx --epochs 30 --batch 256 --head mlp --hidden 16 --crema_max 1500` (30 epochs ~3s, head MLP 7->16->6 230 params).
+
+**Results (`docs/evals/single_ft_crema_fer.csv/json`, `model_training/out/single_ft_best.onnx` 5.4KB):**
+
+| model | params | head | val_joint | val_fer | val_crema | frozen | delta | note |
+|-------|--------|------|-----------|---------|-----------|--------|-------|------|
+| frozen 4.6M (argmax 6/7) | 4.6M | none | 0.442 | 0.443 | 0.396 | 0.442 | - | frozen joint 26916 |
+| FT_linear 7->6 | 48 | linear | 0.489 | 0.491 | 0.409 | 0.442 | +0.047 | 2.2KB |
+| **FT_mlp 7->16->6** | **230** | **mlp** | **0.498** | **0.501** | **0.418** | **0.442** | **+0.056** | **5.4KB BEST FT** |
+| scratch_Tiny 33K | 33K | scratch | 0.321 | 0.325 | 0.213 | 0.442 | -0.121 | scratch underfits |
+| scratch_Large 478K | 478K | scratch | 0.394 | 0.396 | 0.360 | 0.442 | -0.048 | best scratch |
+
+**Finding:** FT head `+5.6pp` joint `0.442->0.498` (FER `0.443->0.501` CREMA `0.396->0.418`) with 230 params. Beats scratch Large `0.394` and frozen. This is **FT/LoRA-lite** (not full backbone FT). To push `49.8%->60%`, next is full backbone FT/LoRA (rank-4 adapters on convs) on full joint 25k+7442 with class-weight (disgust 438 vs happy 7166), or larger head 7->32->6.
+
+**Use FT head for temporal — ADJUSTED (no collapse):** `single FT last 0.500 (+5.1pp vs frozen 0.449) / actor 0.491 (+5.9pp vs 0.432)` on `7442 6×7`. **Adjusted** `temporal_ft_6x6` `6×6→6` `gru32` `19K` replaces padded `7-in` collapse (`seq frozen 0.689 → FT padded 0.411` `actor 0.707→0.399`). **Adjusted pipeline:** `backbone 7 → FT 7→32→6 454 params 5.5KB → temporal 6×6→6 19K` `X_ft 7442×6×6` `/tmp/logits_6x6_ft.npz` `5979/1463 actor` `single 0.491 → seq 0.650 (+15.9pp)` `random 0.500→0.655 (+15.5pp)` — **adjusted to `6-in`, no 0-pad**. Ships as `public/models/single_ft_head.onnx` `5.5KB` + `public/models/temporal_ft_6x6.onnx` `19K` (both single-file, no `.data` external). Legacy `sequence_head.onnx` `7-in` `30K` kept for comparison.
+
+**Retrained temporal on FT 6×6:** generate `X_ft 7442×6×6` via FT head `7→32→6` on `logits_6x7.npz` → `/tmp/logits_6x6_ft.npz`, train `HeadGRU32_6in` (`Conv1d 6→8 k3 + GRU32 → FC6`, `6×6` input) `30 epochs` actor split `5979 train / 1463 val` (same 91 actors): `single FT 0.491 → temporal FT 0.650 (+15.9pp)` `best 0.650 epoch 14` (`loss 0.920`), vs frozen temporal `gru32_actor 0.655` — recovers same sequence level with better single. Without retrain it fails; with retrain it matches. Model `model_training/out/temporal_ft_6x6.onnx` 19K single file.
+
+**Artifacts:** `model_training/train_single_ft.py`, `model_training/out/single_ft_best.onnx` 5.4KB `logits7 [batch,7]->logits6 [batch,6]`, `docs/evals/single_ft_crema_fer.csv/json`, caches `/tmp/fer_logits_*.npz` `/tmp/crema_logits_1500.npz`, `/tmp/logits_6x6_ft.npz` `7442×6×6`, `model_training/out/temporal_ft_6x6.onnx` 19K.
+
 ## 5. Logs (per cycle)
 
 Each training run appends a timestamped log under `model_training/logs/` (also `model_training/out/` for latest). Example:
