@@ -1,8 +1,9 @@
 # Privacy Policy — Countenance
 
-**Effective date:** 2026-08-07
+**Effective date:** 2026-08-09
 **Extension:** Countenance (Chrome Extension, v0.1.0+)
-**Contact:** via GitHub issues at this repository
+**Publisher / Data Controller:** Wistify Sdn Bhd
+**Contact:** hello@wistify.app · more info at [wistify.app](https://wistify.app) · or via GitHub issues at this repository
 
 ## Summary
 
