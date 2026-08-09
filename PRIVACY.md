@@ -29,14 +29,15 @@ Countenance runs **100% on-device**. No video, audio, images, facial data, or in
 
 | Permission | Use |
 |------------|-----|
-| `tabCapture` | Captures the active browser tab's video when you click **Start detection**. No other tab, no desktop, no webcam. |
+| `tabCapture` | Captures the active browser tab's video when you click **Start detection**. No other tab, no webcam. |
+| `desktopCapture` | Fallback only, used automatically if `tabCapture` fails on a given tab (e.g. certain restricted pages). Triggers Chrome's native screen/window picker; capture only starts after you explicitly choose a screen or window. Processed the same as tab video — in-memory, on-device, never recorded or transmitted. |
 | `offscreen` + `USER_MEDIA` | Runs on-device ML inference on the captured stream (service workers cannot access DOM/canvas). |
 | `storage` | Persists session summaries/events (`chrome.storage.local`) and settings (`chrome.storage.sync`). |
 | `scripting` + `activeTab` | Injects the transparent overlay canvas into the captured tab to draw boxes/emoji. |
 | `host_permissions` (meet.google.com, *.zoom.us, teams.live.com, teams.microsoft.com, *.whereby.com, *.webex.com) | Auto-enables overlay on common meeting sites without extra prompts. |
 | `optional_host_permissions: <all_urls>` | Lets you opt in on any other site where you want the overlay. Chrome shows a grant prompt per origin; if you deny, nothing runs. The overlay only loads on the origin you approve and only after you reload that page. |
 
-We do not request `desktopCapture`, do not capture audio (`getUserMedia({audio:false})`), and do not use `host_permissions <all_urls>` at install time.
+`desktopCapture` is requested only as a fallback for `tabCapture` (see permissions table above) and always requires your explicit selection via Chrome's native picker — it is never triggered silently. We do not capture audio (`getUserMedia({audio:false})`) and do not use `host_permissions <all_urls>` at install time.
 
 ## Third-party services
 
